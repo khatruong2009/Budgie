@@ -1,6 +1,6 @@
 # App Intents: implementation plan
 
-Status: proposal (2026-11-29). Nothing here is built yet. Once a phase
+Status: approved plan (2026-11-29; owner answers in section 9). Nothing here is built yet. Once a phase
 lands, its screen and behaviour notes move to their owner docs (`UI_SPEC.md`,
 `PARITY_GAPS.md`, `REAL_DEVICE_CHECKLISTS.md`), and this file keeps only the
 decisions and what is still to do.
@@ -151,23 +151,28 @@ Open-app intents use `static let openAppWhenRun = true` on iOS 17 (and
 Siri can speak results on a locked phone and Shortcuts can pass numbers to
 other apps, so the intents must not undo App Lock or Hide balances.
 
-Proposed policy (**Q1, needs approval**):
+Policy (Q1 and Q2 decided 2026-11-29):
 
 | Intent kind | App Lock off | App Lock on |
 |---|---|---|
 | Open the app (add form, voice, tab) | Opens | Opens; the lock screen shows first (existing route gating). |
-| Write without reading back (log a transaction, add to a goal, update a balance) | Runs in the background | Runs, but the dialog confirms without amounts or totals ("Added to Budgie"). Alternative: refuse and offer to open the app. |
-| Read (safe to spend, summaries, net worth, goal progress) | Runs; amounts masked when Hide balances is on | Refuses with "Budgie is locked. Open Budgie to see this" and a `needsToContinueInForegroundError` continuation that opens Home. |
+| Write without reading back (log a transaction, add to a goal, update a balance) | Runs in the background | Runs, and Siri confirms without amounts or totals ("Added to Budgie"). |
+| Read (safe to spend, summaries, net worth, goal progress, find transactions) | Runs; amounts masked when Hide balances is on | Refuses with "Budgie is locked. Open Budgie to see this" and a `needsToContinueInForegroundError` continuation that opens Home. |
 | Entity queries (category, goal, account names for parameters) | Returns names | Goal and account names are returned (they appear in Shortcuts' editor); balances and amounts are never part of an entity's display representation. |
+| Transaction queries, edit and delete (5.2) | Runs | Refuses like a read: transaction descriptions are financial data. The `TransactionEntity` query returns nothing, so Shortcuts' editor shows no rows. |
 
-Hide balances on: read intents still return the real number as the
-Shortcuts output value only if **Q2** approves (an automation the user built
-needs it); dialogs and snippets always show the masked form.
+Hide balances on: dialogs and snippets show the masked form by default.
+Every read intent has a **"Show real amount"** Boolean parameter (default
+off). When the user turns it on in their shortcut, or says so to Siri, the
+output value, the dialog and the snippet carry the real number; when it is
+off, the output value is nil and the dialog masked. With Hide balances off
+the parameter has no effect. App Lock still wins: a read never runs in the
+background while it is on.
 
-Spotlight indexing of goals or accounts (`IndexedEntity`, iOS 18) is off
-while App Lock is on, never includes amounts, and is removed
-(`CSSearchableIndex.deleteAll`) when App Lock turns on or a restore
-completes.
+Spotlight indexing of app data (`IndexedEntity`) is not planned (Q4).
+The App Shortcuts in section 6 already show in Spotlight without indexing
+anything, and indexing goal or account names would put financial labels
+outside App Lock for little gain.
 
 Record the approved policy in `PARITY_GAPS.md` (Swift-only feature) and the
 App Lock section of `UI_SPEC.md`.
@@ -183,7 +188,7 @@ Priority: **P1** ships first, **P2** next, **P3** later or only if asked.
 | `AddExpenseIntent` / `AddIncomeIntent` | optional amount, description, category, date | Opens the add form, prefilled (3.4). Same form, same Save. | P1 |
 | `AddByVoiceIntent` | none | `pendingAdd = .voice`. Voice stays foreground-only (FULL_APP_PLAN section 6), so this never records in the background. | P1 |
 | `OpenTabIntent` | tab (`BudgieTabAppEnum`) | Switches tab. | P2 |
-| `OpenGoalIntent` / `OpenAccountIntent` | goal / account entity | Goals tab or Worth account history for that item. Also the `OpenIntent` target for those entities (Spotlight taps). | P3 |
+| `OpenGoalIntent` / `OpenAccountIntent` / `OpenTransactionIntent` | goal / account / transaction entity | Goals tab, Worth account history, or the transaction's edit form. | P3 |
 
 These three P1 intents replace nothing: quick actions and `budgetapp://`
 links stay, byte for byte, because Flutter-era home screens, widgets and
@@ -193,12 +198,26 @@ the `SystemIntegrationUITests` depend on them.
 
 | Intent | Parameters | Does | P |
 |---|---|---|---|
-| `LogTransactionIntent` | type (default expense), amount, description, optional category, optional date (default today), optional tags | `model.addTransaction`. With no category, apply `gatedSuggestion(type:description:amount:)` (the form's rule suggestion), else the type's default category as the form does. Dialog: "Added $12.50 Coffee to Dining." Returns a `TransactionEntity` once that exists, else the id string. | P1 |
+| `LogTransactionIntent` | type (default expense), amount, description, optional category, optional date (default today), optional tags | `model.addTransaction`. With no category, apply `gatedSuggestion(type:description:amount:)` (the form's rule suggestion), else the type's default category as the form does. Dialog: "Added $12.50 Coffee to Dining." Returns the new `TransactionEntity`. | P1 |
 | `GenerateDueRecurringIntent` | none | `model.generateDueNow()`; returns the count. Mostly redundant (launch already generates), useful for automations. | P3 |
 
-No delete or edit-transaction intents in this plan: they need a
-`TransactionEntity` query over the ledger, which is a larger privacy and
-performance question (P3, section 9).
+#### Find, edit and delete (Q5, P2)
+
+| Intent | Parameters | Does | P |
+|---|---|---|---|
+| `FindTransactionsIntent` | optional type, month, category, tags, description contains, amount range; sort (newest first by default); limit (default 20, at most 200) | Returns `[TransactionEntity]`. Implemented as an `EntityPropertyQuery` so Shortcuts' own "Find Transactions where..." action works too. | P2 |
+| `EditTransactionIntent` | transaction entity; optional amount, description, category, date, tags, type | `model.updateTransaction(id:_:)`. Fields left empty keep the stored value exactly (rule "Numbers"). Same validation as the edit form. | P2 |
+| `DeleteTransactionIntent` | transaction entity(s) | `requestConfirmation` ("Delete Coffee, $12.50, Nov 28?"), then `model.deleteTransaction(id:)` for each. A transaction made by a recurring template is deleted as the app's swipe-to-delete does. | P2 |
+
+`TransactionEntity`: id = transaction id; display = description and date,
+amount as the subtitle through `model.moneyFormatter` (masked under Hide
+balances); properties type, amount, category, date, tags for Shortcuts.
+Queries read `model.ledger` (`LedgerIndex`, already built off the main
+thread), never re-scan `data` rows; `entities(for:)` looks ids up in it and
+drops missing ones. Suggested entities: the latest 20. Filtering by month
+uses `DartCalendar` month bounds; description matching uses the app's
+search rule (D8: description only, case-insensitive). `LogTransactionIntent`
+returns the new `TransactionEntity`, so "log, then add a tag" chains work.
 
 ### 5.3 Goals and Worth (background)
 
@@ -238,6 +257,7 @@ No intents turn App Lock off or change currency or locale.
 
 | Entity | id | Display | Query |
 |---|---|---|---|
+| `TransactionEntity` | transaction id | description, date; amount subtitle (masked under Hide balances) | `LedgerIndex`; property query (5.2). |
 | `CategoryEntity` | `CategoryInfo.id` (plus type) | name, SF Symbol from the category's icon mapping | `categoryDefinitions(type:includeArchived: false)`; string search by name; suggested = the type's list in order. Parameter filtered by the chosen transaction type through `@IntentParameterDependency`. |
 | `GoalEntity` | goal id | name | `savingsGoals`; incomplete goals suggested first. |
 | `AccountEntity` | net worth entry id | name, asset or liability | `data.netWorthEntries` (non-deleted). |
@@ -260,6 +280,7 @@ renamed or archived since the shortcut was built.
 6. Add to a goal: "Add money to \(\.$goal) in \(.applicationName)" → `AddToGoalIntent` (parameterised phrase; call `BudgieShortcuts.updateAppShortcutParameters()` after goal changes).
 7. Update a balance: "Update \(\.$account) in \(.applicationName)" (P2).
 8. Net worth (P2).
+9. Recent transactions: "Show my recent transactions in \(.applicationName)" → `FindTransactionsIntent` (P2).
 
 Titles, SF Symbols and `shortTitle`s match the app's copy; the tile colour
 uses `AppShortcutsProvider.shortcutTileColor`. English only, as the app.
@@ -291,22 +312,22 @@ mutation paths (once per saved change, not per render).
 
 | Phase | Contents | Size |
 |---|---|---|
-| 0. Decisions and spike | Q1-Q4 answered. Spike: a throwaway intent that runs `model.start()` from Shortcuts with the app killed, on a device after reboot (before and after first unlock), with App Lock on. Confirms 3.2 step 1 and the dependency injection with the UIKit lifecycle (`AppDelegate` / `Runner.SceneDelegate`). | S |
-| 1. Foundations | `IntentRuntime`, errors, `AppDependencyManager` registration, date helper and tests, `AddRoute` prefill, `pendingTab`, `CategoryEntity`, `GoalEntity`, enums. | M |
+| 0. Spike | Spike: a throwaway intent that runs `model.start()` from Shortcuts with the app killed, on a device after reboot (before and after first unlock), with App Lock on. Confirms 3.2 step 1 and the dependency injection with the UIKit lifecycle (`AppDelegate` / `Runner.SceneDelegate`). | S |
+| 1. Foundations | `IntentRuntime`, errors, `AppDependencyManager` registration, date helper and tests, `AddRoute` prefill, `pendingTab`, `CategoryEntity`, `GoalEntity`, `TransactionEntity` (display and id lookup), enums, the "Show real amount" parameter helper. | M |
 | 2. P1 intents | Add expense / income / voice (open), `LogTransactionIntent`, `AddToGoalIntent`, `GetSafeToSpendIntent`, `GetMonthSummaryIntent`, App Shortcuts 1-6, snippets. | M |
-| 3. P2 | `OpenTabIntent`, `AccountEntity`, `UpdateAccountBalanceIntent`, budget / net worth / goal reads, Hide balances intent, Control Center controls. | M |
-| 4. P3 (optional) | Focus filter, `IndexedEntity` / Spotlight, open-entity intents, `AddGoalIntent`, recurring, `TransactionEntity` and edit/delete. | M-L |
+| 3. P2 | Find / edit / delete transactions, `OpenTabIntent`, `AccountEntity`, `UpdateAccountBalanceIntent`, budget / net worth / goal reads, Hide balances intent, Control Center controls. | M |
+| 4. P3 (optional) | Focus filter, open-entity intents, `AddGoalIntent`, recurring. | M |
 | 5. Docs and release | PARITY_GAPS, UI_SPEC, REAL_DEVICE_CHECKLISTS, privacy label review (no new data leaves the device), App Store "What's New". | S |
 
 Each phase is a separate PR that passes the gates in section 10.
 
-## 9. Open questions
+## 9. Decisions (owner, 2026-11-29)
 
-- **Q1** App Lock policy for background writes (section 4): confirm without amounts (proposed), or refuse and open the app?
-- **Q2** With Hide balances on, may read intents still return the real number as the Shortcuts output value (dialogs stay masked)?
-- **Q3** Should `LogTransactionIntent` apply categorisation rules automatically when no category is given (proposed), or always ask?
-- **Q4** Is Spotlight indexing of goal and account names wanted at all (P3)?
-- **Q5** `TransactionEntity` (find, edit, delete transactions from Shortcuts): wanted? It needs a query over `LedgerIndex` with limits, and puts descriptions into Shortcuts.
+- **Q1** App Lock on, background writes: run, and Siri confirms without amounts or totals.
+- **Q2** Hide balances on: the real number is given when the user asks for it, through the read intents' "Show real amount" parameter (default off). Masked otherwise.
+- **Q3** `LogTransactionIntent` applies categorisation rules when no category is given.
+- **Q4** Spotlight indexing: owner unsure. Recommendation adopted: do not index (section 4). Revisit only if users ask to find goals or accounts from Spotlight.
+- **Q5** Find, edit and delete transactions from Shortcuts: yes (5.2, P2).
 
 ## 10. Testing and verification
 
@@ -314,12 +335,16 @@ Each phase is a separate PR that passes the gates in section 10.
   `perform()` against an `AppModel` on a scratch Application Support and
   preferences suite (as the other model tests do), injected through the
   dependency. Cases: happy path, non-finite or zero amount, unknown or
-  archived category, renamed goal, App Lock on, Hide balances on, restore
+  archived category, renamed goal, App Lock on, Hide balances on with
+  "Show real amount" off and on, a find query's filters and limit, an edit
+  that leaves fields empty (stored values unchanged), a deleted or missing
+  transaction entity, restore
   running, failed save (`.notSaved`), store blocked. Plus routing tests for
   the prefilled `AddRoute` and `pendingTab`, and the date helper across DST.
 - **Store parity:** intents only call existing mutations, so the format does
   not change, but run `native/scripts/verify-swift-output-in-dart.sh` on a
-  store written by `LogTransactionIntent`, `AddToGoalIntent` and
+  store written by `LogTransactionIntent`, `EditTransactionIntent`,
+  `DeleteTransactionIntent`, `AddToGoalIntent` and
   `UpdateAccountBalanceIntent` (New York, Santiago, Beirut) to prove the
   boundary conversions write the same records as the forms.
 - **UI tests:** extend `RouteOverPresentationUITests` with the open-app
