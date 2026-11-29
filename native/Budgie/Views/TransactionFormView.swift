@@ -16,6 +16,16 @@ import SwiftUI
 /// opens; there is no "Make this recurring", and the sheet cannot be swiped
 /// away (Flutter's dialog has `barrierDismissible: false`).
 ///
+/// An `.add` may carry an `AddPrefill` (App Intents, APP_INTENTS_PLAN 3.4):
+/// the same fields the voice draft fills, each optional. It is otherwise
+/// the plain add form (swipe to dismiss, "Make this recurring"). Like the
+/// draft, its amount is shown to two decimals, its date is kept exactly
+/// unless a day is picked, and the rules run once as the form opens on the
+/// prefilled description and amount, but only when no category was given:
+/// a category the user named wins over a rule. A named category the
+/// picker does not list falls back like `initialCategory` (the type's
+/// first), since intents offer only listed categories.
+///
 /// "Make this recurring" swaps this sheet's content for the recurring form
 /// in place (Flutter pops the dialog and opens the recurring one), so every
 /// presenter gets it without a second, stacked sheet.
@@ -30,6 +40,8 @@ struct TransactionFormView: View {
     /// Preselected category for a new entry (the quick-expense sheet); used
     /// only if it is in the picker list.
     var initialCategory: String? = nil
+    /// App Intents' prefill for an `.add`; ignored for the other modes.
+    var addPrefill: AddPrefill? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -61,12 +73,20 @@ struct TransactionFormView: View {
     @State private var showingDatePicker = false
     @State private var showingRecurring = false
 
-    init(mode: Mode, initialCategory: String? = nil) {
+    init(mode: Mode, initialCategory: String? = nil, prefill: AddPrefill? = nil) {
         self.mode = mode
         self.initialCategory = initialCategory
         switch mode {
         case .add(let type):
             _type = State(initialValue: type)
+            addPrefill = prefill
+            if let amount = prefill?.amount, amount.isFinite {
+                _amountText = State(initialValue: Self.prefillAmountText(amount))
+            }
+            if let description = prefill?.description {
+                _descriptionText = State(initialValue: description)
+            }
+            _pickedDate = State(initialValue: prefill?.date)
         case .edit(let record):
             _type = State(initialValue: record.type)
             _amountText = State(initialValue: DartFixed.toStringAsFixed(record.amount, 2))
@@ -275,19 +295,34 @@ struct TransactionFormView: View {
         guard !loaded else { return }
         options = Dictionary(uniqueKeysWithValues: TransactionType.allCases.map { ($0, model.categories(for: $0)) })
         if let own = ownCategory { recordInfo = model.categoryInfo(named: own.name, type: own.type) }
-        if ownCategory == nil, let initialCategory, let row = categoryRows.first(where: { DartString.equal($0.name, initialCategory) }) {
+        if ownCategory == nil, let initial = initialCategory ?? addPrefill?.category,
+            let row = categoryRows.first(where: { DartString.equal($0.name, initial) })
+        {
             category = row.name
         }
         if !hasCategory(category) { category = categoryRows.first?.name ?? "" }
         // The rules run once on the draft (Flutter: `onChanged` does not fire
         // for programmatic text), on its raw amount rather than the rounded
         // text; the same gate as `applySuggestion`.
-        if let draft = prefill, let rule = model.gatedSuggestion(type: draft.type, description: draft.description, amount: draft.amount) {
-            category = (options[draft.type] ?? []).first { DartString.equal($0.name, rule.category) }?.name ?? rule.category
-            selectedTagIds = Self.distinctTagIds(rule.tagIds)
-            ruleTagIds = Set(selectedTagIds)
+        if let draft = prefill {
+            applyOpeningRule(type: draft.type, description: draft.description, amount: draft.amount)
+        } else if let addPrefill, addPrefill.category == nil, addPrefill.description != nil || addPrefill.amount != nil {
+            // The same once-on-open run for an intent's prefill (its fields
+            // are set in `init`, so `onChange` never sees them). A missing
+            // amount is 0, as the form's own empty field is to the rules.
+            applyOpeningRule(type: type, description: addPrefill.description ?? "", amount: addPrefill.amount ?? 0)
         }
         loaded = true
+    }
+
+    /// The rule suggestion for a prefilled form, applied once as it opens
+    /// (`gatedSuggestion`: only a rule whose category is active for `type`):
+    /// it sets the category and replaces the selected tags.
+    private func applyOpeningRule(type: TransactionType, description: String, amount: Double) {
+        guard let rule = model.gatedSuggestion(type: type, description: description, amount: amount) else { return }
+        category = (options[type] ?? []).first { DartString.equal($0.name, rule.category) }?.name ?? rule.category
+        selectedTagIds = Self.distinctTagIds(rule.tagIds)
+        ruleTagIds = Set(selectedTagIds)
     }
 
     /// The Expense/Income toggle (D5; Flutter's form has none). Back on the
@@ -394,17 +429,19 @@ struct TransactionFormView: View {
 
     // MARK: - Date range
 
-    /// 2000-01-01, or the stored day when it is earlier (Flutter asserts).
+    /// 2000-01-01, or the stored (or intent-prefilled) day when it is
+    /// earlier (Flutter asserts).
     private var earliestDay: DartDateTime {
         let floor = model.calendar.date(2000, 1, 1)
-        guard let stored = editing?.date, stored.isBefore(floor) else { return floor }
+        guard let stored = editing?.date ?? addPrefill?.date, stored.isBefore(floor) else { return floor }
         return stored
     }
 
-    /// Today, or the stored day when it is later (Flutter asserts).
+    /// Today, or the stored (or intent-prefilled) day when it is later
+    /// (Flutter asserts).
     private var latestDay: DartDateTime {
         let now = model.now
-        guard let stored = editing?.date, stored.isAfter(now) else { return now }
+        guard let stored = editing?.date ?? addPrefill?.date, stored.isAfter(now) else { return now }
         return stored
     }
 

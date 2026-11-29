@@ -7,7 +7,8 @@ import SwiftUI
 /// Settings is pushed from Home's gear. Shows the onboarding tour in place
 /// of the tabs on first launch. Also hosts the unsaved-changes banner, the
 /// toasts and the app lock, and opens the add form for quick actions /
-/// widget / deep links (`AddFormPresenter`).
+/// widget / deep links / App Intents (`AddFormPresenter`) and switches to a
+/// tab an App Intent asked for (`model.pendingTab`).
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var tab: Tab = .home
@@ -16,7 +17,8 @@ struct MainView: View {
     /// One `firstFrame` event per process.
     @MainActor private static var firstFrameEmitted = false
 
-    enum Tab: Hashable { case home, worth, goals, spend, flow }
+    /// The tabs live in `AppModelTypes.swift` so the model can queue one.
+    typealias Tab = AppTab
 
     var body: some View {
         // The first-launch tour replaces the tabs until it is completed or
@@ -39,7 +41,21 @@ struct MainView: View {
         // Opens over the current tab and anything presented on it
         // (Flutter), once unlocked and past the tour (D14, 1A.8).
         .onChange(of: model.pendingAdd, initial: true) { _, _ in AddFormPresenter.openPendingAdd(model) }
-        .onChange(of: model.canOpenRoutes) { _, _ in AddFormPresenter.openPendingAdd(model) }
+        .onChange(of: model.pendingTab, initial: true) { _, _ in openPendingTab() }
+        .onChange(of: model.canOpenRoutes) { _, _ in
+            AddFormPresenter.openPendingAdd(model)
+            openPendingTab()
+        }
+    }
+
+    /// Switches to the queued tab once routes may open (unlocked, past the
+    /// tour, no restore running), through `tabSelection` so the switch is
+    /// measured like a tap. Like a tap on another tab it leaves each
+    /// stack's pushed pages, and anything presented over the tabs, as they
+    /// are; an add route queued with it opens over the new tab.
+    private func openPendingTab() {
+        guard let pending = model.takePendingTab() else { return }
+        tabSelection.wrappedValue = pending
     }
 
     /// `$tab`, beginning the `tabSwitch` interval at the tap.

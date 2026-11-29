@@ -22,6 +22,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Signpost.launch.emitEvent("processLaunch")
         // Replaces the Flutter build's dynamic items (same three, same order).
         AppModel.registerShortcuts()
+        // App Intents resolve `@Dependency var model` to this one model.
+        IntentRuntime.registerDependencies()
         return true
     }
 

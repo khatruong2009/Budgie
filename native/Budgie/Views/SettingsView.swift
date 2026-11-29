@@ -281,7 +281,7 @@ struct SettingsView: View {
     private var hideBinding: Binding<Bool> {
         Binding(
             get: { model.data?.appSettings.hideBalances == true },
-            set: { hidden in Task { await model.setHideBalances(hidden) } })
+            set: { hidden in Task { await model.setHideBalancesByUser(hidden) } })
     }
 
     // MARK: - Sheets

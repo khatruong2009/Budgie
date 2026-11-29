@@ -332,7 +332,7 @@ final class BackupModelTests: XCTestCase {
         let model = try await seededModel()
         let plan = try await model.decodeBackup(Array(Self.schema3.utf8))
         let before = try await scratch.stored()
-        model.pendingAdd = .expense
+        model.pendingAdd = .expense(nil)
 
         let restore = Task { await model.restoreBackup(plan) }
         while !model.isRestoring { await Task.yield() }

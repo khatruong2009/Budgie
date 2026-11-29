@@ -238,6 +238,99 @@ transaction" and "Budgie". Kinds, families, timelines and App Group keys
 are unchanged. The extension does not bundle Gabarito or Spline Sans Mono,
 so it uses the system fonts.
 
+## App Intents and Siri (Swift only; APP_INTENTS_PLAN.md)
+
+Code: `Budgie/Intents/` (app target) and `Shared/Intents/ControlIntents.swift`
+(app and widget extension). Every data intent runs in the app process
+through `IntentRuntime` on the one `AppDelegate.model`
+(`AppDependencyManager`, registered in `didFinishLaunching`), and calls an
+existing `AppModel` mutation or the function the matching screen reads.
+English only; every amount goes through `model.moneyFormatter`.
+
+- **Open the app** (`openAppWhenRun`, queued like a quick action, so the
+  lock screen, the tour and a restore hold them): Add Expense / Add Income
+  (optional amount, description, category, date: the add form opens
+  prefilled and the user taps Save; a given category beats the rules),
+  Add by Voice (the recording sheet; voice never records in the
+  background), Open Tab (`pendingTab`; pushed pages stay, like a tab tap),
+  Open Transaction (the row's edit form; dropped if the row is gone).
+- **Writes in the background**: Log Transaction (type, amount,
+  description, optional category, date, tags; with no category the rules
+  then the form's default choose one; blank description saves as
+  "Transaction"), Edit Transaction (empty fields keep the stored value),
+  Delete Transactions (asks "Delete Coffee, $12.50, Nov 28?" first), Add
+  Money to Goal (no transaction, no celebration; the dialog says when it
+  completes the goal), Add Savings Goal, Update Account Balance (this month
+  or an earlier one), Generate Due Recurring Transactions (count only),
+  Set Hide Balances (on, off, toggle). Validation copy is the form's
+  ("Amount must be greater than 0", "Please enter a valid number", a
+  category of the other type, a date outside the form's range).
+- **Reads** (value, dialog and a `ReadSnippet` card): Get Safe to Spend
+  (Home's card copy: "Safe to spend: $420. $30/day for 14 days left."),
+  Get Month Summary ("November 2026: $3,200.00 in, $1,850.00 out, net +$1,350.00."),
+  Get Budget Status (Home's budget row: "Dining: $120 of $300 spent this
+  month, $180 left."; "Dining has no budget." without one), Get Net Worth (Worth's hero and delta pill), Get Goal
+  Progress ("Holiday: $600 of $2,000 saved, 30%." and the goal's status
+  label), and Search
+  Transactions (Shortcuts also builds its own "Find Transactions" from the
+  transaction query). Each read has a "Value" choice for the number it
+  returns.
+- **Snippet** (`Intents/Snippets/ReadSnippet.swift`): one design-system
+  card, an eyebrow in small caps ("SAFE TO SPEND · NOVEMBER"), the headline
+  number (Gabarito ExtraBold 32, tabular, relative to `.title`), a caption,
+  an optional progress bar drawn at its value (no animation: the system
+  renders a snapshot, which also covers Reduce Motion) and label / value
+  rows. VoiceOver reads it as one element whose label is the dialog. Sign
+  colours only when the real number shows.
+- **App Shortcuts** (`BudgieShortcuts`, 9 of the 10 allowed, tile colour
+  navy): Log Expense, Log Income, Add by Voice, Safe to Spend, This Month,
+  Add to Goal ("Add money to Holiday in Budgie", one phrase per goal),
+  Update Balance ("Update Savings in Budgie"), Net Worth, Recent
+  Transactions. Goal and account phrases refresh when a goal or account is
+  added, renamed, deleted or a goal completes (`ShortcutParameterRefresh`).
+- **Control Center controls** (iOS 18+, `BudgetControls.swift`): "Add
+  Expense", "Add Income", "Add by Voice", the quick actions' titles and
+  symbols; new kinds `com.khatruong.budgetbuddy.control.add-expense`,
+  `.add-income`, `.voice-add`. They only open the app with the route and
+  show no amount.
+- **Focus filter** "Hide Balances" (Settings > Focus > Focus Filters):
+  hides balances while the Focus is on and puts the user's own setting back
+  when it ends (`native.intents.hideBalancesSetByFocus`, MIGRATION_SPEC D15).
+  Changing Hide balances in Settings (or with the intent) while the Focus
+  is on makes the value the user's own, so the Focus ending leaves it.
+  With Budgie not running and the phone locked it cannot read the store and
+  leaves the setting as it was (balances stay hidden when such a Focus
+  ends, the safe side).
+- **Errors** (`BudgieIntentError`, Siri speaks them): "Unlock your iPhone
+  first, then try again." (before the first unlock or locked mid-start),
+  "Budgie can't open your data right now. Open Budgie to see what
+  happened." (blocked store), "Budgie is restoring a backup. Try again when
+  it has finished.", "Saved in this iPhone's memory only. Open Budgie and
+  tap Retry." (the unsaved banner takes over), "That item is no longer in
+  Budgie. Edit the shortcut to choose another." (a category, goal, account,
+  tag or transaction gone, archived, or of the wrong kind).
+- Every data intent sets `authenticationPolicy = .requiresAuthentication`
+  (the device passcode from the Lock Screen), except the Focus filter,
+  which runs unattended.
+
+App Lock and Hide balances (owner decisions Q1, Q2):
+
+| Intent | App Lock off | App Lock on |
+|---|---|---|
+| Open the app | Opens | Opens behind the lock screen |
+| Log, add to goal, update balance, add goal, settings | Runs; dialog with amounts ("Added $12.50 Coffee to Dining.") | Runs; dialog without amounts ("Added to Budgie.", "Saved to Budgie.") |
+| Reads, Search / Edit / Delete transactions | Runs | Refused: "Budgie is locked. Open Budgie to see this.", continuing in the app opens Home behind the lock screen |
+| Parameter pickers | Category, goal, account and tag names | The same names (no balances in any display); the transaction picker lists nothing |
+
+With Hide balances on, every dialog, snippet and transaction subtitle is
+masked ("••••") and the returned number is empty, unless the intent's
+"Show Real Amount" parameter (default off) is on. Goal progress's percent
+is not an amount and is returned either way. With Hide balances off the
+parameter does nothing. Log Transaction and the add-form intents have no
+such parameter (the amount is the one the user just gave), so Log's dialog
+and returned transaction stay masked; with App Lock on the returned
+transaction carries no amount either.
+
 ## Transactions (SEE ALL; Flutter `transaction_page.dart`)
 
 Month chip strip (months with data, newest first; page-local selection),
@@ -1005,6 +1098,12 @@ unlocks the session: the lock screen's own, or the Settings toggle's (it
 authenticates, then calls `markUnlocked()` before turning the lock on). A
 backup restore that turns App Lock on locks the session at once
 (BackupUITests `testRestoreThatTurnsAppLockOnLocksTheApp`).
+
+Siri and Shortcuts honour the lock (owner decision Q1): with App Lock on,
+background writes run and confirm without amounts, and reads and anything
+that shows transactions refuse with "Budgie is locked. Open Budgie to see
+this." (table in "App Intents and Siri"). Open-app intents and Control
+Center controls queue their route, which opens only after the unlock.
 
 The cover and the lock screen are drawn in a second `UIWindow` of the same
 scene (`AppLockWindow`, `windowLevel = .alert + 1`), not as an overlay on

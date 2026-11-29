@@ -49,6 +49,10 @@ final class AppModel {
     /// A quick action, widget or deep link waiting to open the add form.
     /// Views take it with `takePendingAdd()` once routes may open.
     var pendingAdd: AddRoute?
+    /// A tab an App Intent asked for, waiting like `pendingAdd` for routes
+    /// to open (App Lock, the tour, a restore). `MainView` takes it with
+    /// `takePendingTab()`.
+    var pendingTab: AppTab?
     /// Whether this session has passed App Lock. Starts false: a launch
     /// with the lock on is locked until the owner authenticates.
     var sessionUnlocked = false

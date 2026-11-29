@@ -28,7 +28,7 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertFalse(model.canOpenRoutes)
         model.open(URL(string: "budgetapp://add-income")!)
         XCTAssertNil(model.takePendingAdd(), "a route waits for the tour")
-        XCTAssertEqual(model.pendingAdd, .income)
+        XCTAssertEqual(model.pendingAdd, .income(nil))
 
         model.completeOnboarding()
         XCTAssertFalse(model.showsOnboarding)

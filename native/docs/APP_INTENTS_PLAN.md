@@ -1,9 +1,13 @@
 # App Intents: implementation plan
 
-Status: approved plan (2026-11-29; owner answers in section 9). Nothing here is built yet. Once a phase
-lands, its screen and behaviour notes move to their owner docs (`UI_SPEC.md`,
-`PARITY_GAPS.md`, `REAL_DEVICE_CHECKLISTS.md`), and this file keeps only the
-decisions and what is still to do.
+Status: **implemented, unbuilt** (2026-11-29; owner answers in section 9).
+Phases 1 to 4 are written (section 12 lists what was built and what was
+skipped) but have not been compiled: the project still needs
+`xcodegen generate`, a zero-warning Xcode build and the tests of section 10.
+Screen and behaviour notes now live in their owner docs (`UI_SPEC.md` "App
+Intents and Siri", `PARITY_GAPS.md` "Swift-only additions",
+`MIGRATION_SPEC.md` D15, `REAL_DEVICE_CHECKLISTS.md` "App Intents"); this
+file keeps the decisions and what is still to do.
 
 ## 1. Goal and scope
 
@@ -253,6 +257,16 @@ extracted into BudgieCore gets one.
 
 No intents turn App Lock off or change currency or locale.
 
+Known limit of the Focus filter: it needs the store, and the store is
+readable only while protected data is available. When Budgie is not
+already running and the Focus starts or ends on a locked, passcode-protected
+phone (the usual case for a scheduled Focus), the filter fails with "unlock
+your device" and the setting stays as it was: balances are not hidden when
+the Focus begins, and stay hidden when it ends (the safe side). Lifting this
+would mean bootstrapping against the store file's own protection class
+(`completeUntilFirstUserAuthentication`) instead of
+`isProtectedDataAvailable`, an `AppModel` bootstrap change left to the owner.
+
 ### 5.6 Entities
 
 | Entity | id | Display | Query |
@@ -364,7 +378,7 @@ Each phase is a separate PR that passes the gates in section 10.
   concurrency: intents are `@MainActor` where they touch the model), and
   `native/scripts/ui_flow.sh`.
 
-## 11. Doc updates when it lands
+## 11. Doc updates when it lands (done 2026-11-29)
 
 - `PARITY_GAPS.md`, "Features added after the MVP": App Intents are
   Swift-only; the Flutter app ignores them, and an in-place downgrade to
@@ -373,3 +387,90 @@ Each phase is a separate PR that passes the gates in section 10.
 - `UI_SPEC.md`: snippets, the intent copy, and the App Lock section.
 - `MIGRATION_SPEC.md` section 3: any new preference key (Focus filter).
 - `AGENTS.md`: add `Budgie/Intents/` to the native table.
+
+## 12. Implementation status (2026-11-29)
+
+Written in `native/Budgie/Intents/`, `native/Shared/Intents/` and
+`native/BudgetWidgets/BudgetControls.swift`, with small route changes in
+`App/AppModelTypes.swift`, `App/AppModel+Routing.swift`, `Views/MainView.swift`,
+`Views/AddFormPresenter.swift` and `Views/TransactionFormView.swift`. Not yet
+compiled: no Swift toolchain was available, so nothing below has passed a
+build, `swift test` or the app tests.
+
+### Built
+
+- **Foundations:** `IntentRuntime` (start-up checks without waiting on a
+  locked device, App Lock / Hide balances policy per `IntentAccess`, save
+  outcome mapping, the form's amount rule, Dart `trim`), `IntentSession`
+  (formatter with "Show real amount", day and month conversion),
+  `BudgieIntentError`, `AppDependencyManager` registration in
+  `AppDelegate.didFinishLaunching`, the date helper
+  (`BudgieCore/Dates/DartCalendar+Date.swift`, `DateBoundaryTests` across
+  DST in New York, Santiago and Beirut), `AddRoute.expense(AddPrefill?)` /
+  `.income(AddPrefill?)`, a new `.edit(transactionID:)` route, `AppTab` and
+  `pendingTab`, the enums, and the entities `CategoryEntity`, `GoalEntity`,
+  `AccountEntity`, `TagEntity`, `TransactionEntity` (with
+  `TransactionQuery: EntityPropertyQuery`).
+- **P1:** `AddExpenseIntent`, `AddIncomeIntent` (prefilled form),
+  `AddByVoiceIntent`, `LogTransactionIntent` (rules when no category, Q3),
+  `AddToGoalIntent`, `GetSafeToSpendIntent`, `GetMonthSummaryIntent`, the
+  `ReadSnippet` card.
+- **P2:** `FindTransactionsIntent` (titled "Search Transactions", since
+  Shortcuts builds its own "Find Transactions" from the property query),
+  `EditTransactionIntent`, `DeleteTransactionIntent` (with
+  `requestConfirmation`), `OpenTabIntent`, `UpdateAccountBalanceIntent`,
+  `GetBudgetStatusIntent`, `GetNetWorthIntent`, `GetGoalProgressIntent`,
+  `SetHideBalancesIntent`, and the three Control Center controls (iOS 18,
+  new kinds; open-app intents in `Shared/Intents/ControlIntents.swift`, which
+  reach the app's routing through a conformance only the app target adds).
+- **P3:** `HideBalancesFocusFilter` (with the Swift-only preference
+  `native.intents.hideBalancesSetByFocus`), `OpenTransactionIntent`,
+  `AddGoalIntent`, `GenerateDueRecurringIntent`.
+- **App Shortcuts:** the nine of section 6, all phrases with
+  `\(.applicationName)`, tile colour navy.
+- **Tests (unbuilt):** `BudgieAppTests/IntentTests.swift` (35 cases: start
+  and restore checks, App Lock, Hide balances with "Show real amount",
+  validation, a failed save, rules, category rename / archive / type, the
+  add-form prefill, find filters / limit / sort, an edit with empty fields,
+  a missing transaction, the delete confirmation, the date range, goals,
+  accounts, the Focus filter, the App Shortcuts limit and the parameter
+  refresh), routing cases in `RoutingTests.swift`, and `DateBoundaryTests`.
+
+### Changed from the plan
+
+- `updateAppShortcutParameters()` is called by one observer of the model
+  (`ShortcutParameterRefresh` in `BudgieShortcuts.swift`) when the goal or
+  account names change, instead of from each mutation path; it also covers
+  a restore and a CSV import.
+- `GetGoalProgressIntent`'s percent is returned under Hide balances (it is
+  not an amount); its amounts follow Q2.
+- The Settings toggle for Hide balances and `SetHideBalancesIntent` both
+  clear the Focus flag (`setHideBalancesByUser`): a value the user picks
+  is theirs, so a Focus ending later leaves it alone (MIGRATION_SPEC D15).
+
+### Skipped
+
+- `OpenGoalIntent`, `OpenAccountIntent` (P3): the routing has no pending
+  goal or account page to push; `OpenTabIntent` covers the tab switch.
+- `supportedModes` (iOS 26): left out until the project builds with the
+  iOS 26 SDK; `openAppWhenRun` still works there.
+- `IndexedEntity` / Spotlight indexing (Q4) and interactive widget buttons
+  (section 7): not planned.
+- Snippets for writes: writes answer with a dialog only.
+
+### Still to do
+
+1. `cd native && xcodegen generate`, commit `project.pbxproj`, build with
+   zero warnings (Swift 6), fix what the compiler finds, run
+   `cd native/BudgieCore && swift test` and the app tests.
+2. `native/scripts/ui_flow.sh` and `system_flow.sh` (quick actions, links
+   and widgets unchanged).
+3. `verify-swift-output-in-dart.sh` on a store written by Log, Edit, Delete,
+   Add to Goal and Update Account Balance (section 10).
+4. UI tests for the open-app intents (`RouteOverPresentationUITests`
+   through a DEBUG launch hook) and the snippet in the accessibility audit:
+   not written.
+5. The device spike and checklist (`REAL_DEVICE_CHECKLISTS.md` "App
+   Intents"), including the controls spike on iOS 18 and 26.
+6. Release: privacy label review (no new data leaves the device) and the
+   App Store "What's New".

@@ -18,18 +18,56 @@ extension AppModel {
     var canOpenRoutes: Bool { phase == .ready && !isLocked && !showsOnboarding && !isRestoring }
 
     /// The pending add route, cleared, when it may open now; otherwise nil
-    /// and the route stays queued.
+    /// and the route stays queued. An `.edit` route whose transaction is
+    /// gone (deleted while it waited behind the lock) is cleared and
+    /// dropped: there is no form to open.
     func takePendingAdd() -> AddRoute? {
         guard canOpenRoutes, let route = pendingAdd else { return nil }
         pendingAdd = nil
+        if case .edit(let id) = route, transactionRecord(id: id) == nil { return nil }
         return route
+    }
+
+    /// The pending tab, cleared, when it may open now (the same gate as an
+    /// add route); otherwise nil and the tab stays queued.
+    func takePendingTab() -> AppTab? {
+        guard canOpenRoutes, let tab = pendingTab else { return nil }
+        pendingTab = nil
+        return tab
+    }
+
+    /// Queues the add form for an App Intent: `.expense(prefill)` or
+    /// `.income(prefill)` by `type`. An empty prefill is the plain form, the
+    /// same route a quick action queues.
+    func openAddForm(_ type: TransactionType, prefill: AddPrefill? = nil) {
+        let prefill = prefill?.isEmpty == true ? nil : prefill
+        pendingAdd = type == .income ? .income(prefill) : .expense(prefill)
+    }
+
+    /// Queues a stored transaction's edit form (an "open transaction"
+    /// intent). Opens once routes may open, if the row still exists.
+    func openEditForm(transactionID: String) {
+        pendingAdd = .edit(transactionID: transactionID)
+    }
+
+    /// Queues a tab switch (an "open tab" intent).
+    func openTab(_ tab: AppTab) {
+        pendingTab = tab
+    }
+
+    /// The readable transaction whose id equals `id` as Dart strings (the
+    /// match `updateTransaction` / `deleteTransaction` use), read from the
+    /// data rather than the ledger, which is rebuilt off the main thread
+    /// and can lag a just-saved row.
+    func transactionRecord(id: String) -> TransactionRecord? {
+        data?.transactionRows.lazy.compactMap(\.record).first { DartString.equal($0.id, id) }
     }
 
     /// The add route a deep link action names; `-` and `_` are the same.
     private static func route(forName name: String) -> AddRoute? {
         switch name.replacingOccurrences(of: "-", with: "_") {
-        case "add_income": .income
-        case "add_expense": .expense
+        case "add_income": .income(nil)
+        case "add_expense": .expense(nil)
         case "voice_add": .voice
         default: nil
         }

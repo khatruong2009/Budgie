@@ -1,8 +1,9 @@
+import BudgieCore
 import SwiftUI
 import UIKit
 
-/// Opens the add form for quick actions, widget taps and deep links
-/// (`model.pendingAdd`) on top of whatever is showing: a Home sheet, an
+/// Opens the add form for quick actions, widget taps, deep links and App
+/// Intents (`model.pendingAdd`) on top of whatever is showing: a Home sheet, an
 /// edit form, its date picker, a Goals or Worth dialog. Flutter pushes
 /// `showTransactionForm` on the root navigator over any sheet or dialog
 /// (D14); the user's own presentation stays underneath, untouched.
@@ -11,6 +12,9 @@ import UIKit
 /// (the recording sheet and the prefilled form after it) another `.voice`
 /// route is dropped, as Flutter's `_voiceFlowActive` does. Add and income
 /// routes still open over it.
+///
+/// An `.edit` route (App Intents) opens the stored transaction's edit form
+/// the same way, as the in-app rows' edit sheet would.
 ///
 /// The one presenter for every route. From the topmost presented controller
 /// of the key window it presents, without animation, a transparent
@@ -93,16 +97,37 @@ enum AddFormPresenter {
 /// form's sheet has been dismissed.
 final class AddFormHost: UIHostingController<AddFormHostRoot> {
     init(route: AddRoute, model: AppModel) {
-        super.init(rootView: AddFormHostRoot(route: route, model: model, close: {}))
+        // An edit route's record is read once, as the host is built (the
+        // rows' own edit sheets also take the record as it was when tapped).
+        let record = AddFormHost.editRecord(for: route, model: model)
+        hasNothingToShow = record == nil && AddFormHost.isEdit(route)
+        super.init(rootView: AddFormHostRoot(route: route, model: model, editRecord: record, close: {}))
         modalPresentationStyle = .overFullScreen
         view.backgroundColor = .clear
-        rootView = AddFormHostRoot(route: route, model: model) { [weak self] in
+        rootView = AddFormHostRoot(route: route, model: model, editRecord: record) { [weak self] in
             self?.presentingViewController?.dismiss(animated: false)
         }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// An `.edit` route whose transaction is gone. `takePendingAdd` drops
+    /// those just before the host is built, so this is a guard: the host
+    /// shows no sheet and dismisses itself once its own presentation is
+    /// over (a dismissal while still being presented would be refused and
+    /// leave a clear host over the app).
+    private let hasNothingToShow: Bool
+
+    private static func editRecord(for route: AddRoute, model: AppModel) -> TransactionRecord? {
+        guard case .edit(let id) = route else { return nil }
+        return model.transactionRecord(id: id)
+    }
+
+    private static func isEdit(_ route: AddRoute) -> Bool {
+        if case .edit = route { return true }
+        return false
+    }
 
     /// The screens beneath, hidden from VoiceOver while the host is up.
     private var hiddenBeneath: [UIView] = []
@@ -113,6 +138,10 @@ final class AddFormHost: UIHostingController<AddFormHostRoot> {
     /// something else already hid are left alone).
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if hasNothingToShow {
+            presentingViewController?.dismiss(animated: false)
+            return
+        }
         var beneath = presentingViewController
         while let controller = beneath {
             if let view = controller.viewIfLoaded, !view.accessibilityElementsHidden {
@@ -137,6 +166,8 @@ final class AddFormHost: UIHostingController<AddFormHostRoot> {
 struct AddFormHostRoot: View {
     let route: AddRoute
     let model: AppModel
+    /// The transaction an `.edit` route opens; nil for every other route.
+    let editRecord: TransactionRecord?
     let close: () -> Void
     @State private var shown: AddRoute?
 
@@ -150,15 +181,22 @@ struct AddFormHostRoot: View {
                     .environment(model)
                     .tint(BudgieColor.accent)
             }
-            .onAppear { shown = route }
+            .onAppear {
+                // An edit route without its record shows nothing; the host
+                // dismisses itself (`AddFormHost.hasNothingToShow`).
+                if case .edit = route, editRecord == nil { return }
+                shown = route
+            }
     }
 
     @ViewBuilder
     private func content(for route: AddRoute) -> some View {
         switch route {
-        case .expense: TransactionFormView(mode: .add(.expense))
-        case .income: TransactionFormView(mode: .add(.income))
+        case .expense(let prefill): TransactionFormView(mode: .add(.expense), prefill: prefill)
+        case .income(let prefill): TransactionFormView(mode: .add(.income), prefill: prefill)
         case .voice: VoiceEntryFlow()
+        case .edit:
+            if let editRecord { TransactionFormView(mode: .edit(editRecord)) }
         }
     }
 }

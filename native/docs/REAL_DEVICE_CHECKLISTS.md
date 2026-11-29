@@ -1,6 +1,7 @@
-# Real-device checklists (beads budgie-uia.8 and budgie-uia.9)
+# Real-device checklists (beads budgie-uia.8 and budgie-uia.9, App Intents)
 
-Two pre-ship checks the simulator cannot do. Both need the owner's approval
+Pre-ship checks the simulator cannot do: the two beads, and App Intents
+(Siri, Shortcuts, Control Center) before they ship. Both need the owner's approval
 and a **spare** physical iPhone with synthetic data only. Never run them on
 the phone that holds real data; if a phone has any real Budgie data, export
 a backup (Settings > Export backup) and keep it off the device first.
@@ -10,7 +11,7 @@ Simulator counterparts: UPGRADE_VERIFICATION.md (Test plan, S1-S6) and
 (Results part) under a "Real device" heading, with the device model, iOS version, the two
 build numbers and the date.
 
-## Common setup (both checklists)
+## Common setup (every checklist)
 
 1. Spare iPhone on iOS 17 or later, a passcode set (App Lock and data
    protection need one), Developer Mode on, paired and trusted with this Mac.
@@ -166,3 +167,76 @@ Steps:
     taken (the store was written by Flutter since Swift's last commit).
     The data is intact.
 12. [ ] Record the results in UPGRADE_VERIFICATION.md ("Real device").
+
+## App Intents (APP_INTENTS_PLAN.md section 10)
+
+What it proves: the intents in `Budgie/Intents/` and the controls run
+where and when the plan says, on the one model, and honour App Lock and
+Hide balances (UI_SPEC "App Intents and Siri"). Siri, Lock Screen runs,
+Control Center and the Action button cannot be driven by XCUITest. Use a
+build with the same setup as above (synthetic data only; import the
+synthetic backup, which has App Lock on, and turn it off in Settings where
+a step says so). Record the device, iOS version and build number with the
+results in UPGRADE_VERIFICATION.md under "Real device". Run on iOS 18 and,
+for the controls, on iOS 26 too.
+
+Spike first (plan phase 0 and section 7); stop and report if either fails:
+1. [ ] Cold start through an intent: kill Budgie, then run Shortcuts >
+   Budgie > "Get Month Summary". It answers with the month's numbers (the
+   model started in the background through `@Dependency`, with the UIKit
+   `AppDelegate` / `SceneDelegate` lifecycle). Then open Budgie: the data is
+   the same, no "couldn't be read" screen, no unsaved-changes banner.
+2. [ ] Controls run in the app: add "Add Expense", "Add Income" and "Add by
+   Voice" to Control Center. With Budgie killed, in the background, and in
+   the foreground with a sheet presented (Settings open), tap each: the
+   matching form or recording sheet opens over whatever is showing, not
+   just the app. Repeat from the Lock Screen and the Action button. If only
+   the app opens, `perform()` ran in the extension: switch the controls to
+   `OpenURLIntent` with the `budgetapp://` links (`ControlIntents.swift`).
+
+Then:
+3. [ ] Siri phrases (App Lock off, Hide balances off), each from "Hey Siri"
+   with the app killed: "Log an expense in Budgie" (asks for the amount and
+   description, then "Added $12.50 Coffee to Dining."; a rule's category
+   when one matches), "Log income in Budgie", "What's safe to spend in
+   Budgie" (matches Home's card), "How am I doing this month in Budgie",
+   "Add money to <goal> in Budgie" (one phrase per goal; rename a goal,
+   reopen the app, and the new name works), "Update <account> in Budgie",
+   "What's my net worth in Budgie", "Show my recent transactions in Budgie",
+   "Add a transaction by voice in Budgie" (opens the recording sheet; never
+   records with the app in the background).
+4. [ ] Spotlight: type "Budgie" and the App Shortcuts show with the navy
+   tile; the Action button offers them under Shortcut.
+5. [ ] Lock Screen run: lock the phone and ask Siri to log an expense. iOS
+   asks for the passcode before it runs; after it, the transaction is in
+   the app.
+6. [ ] First run after reboot: restart, don't unlock, ask Siri "What's safe
+   to spend in Budgie". It says "Unlock your iPhone first, then try again."
+   and nothing is written (pull the container as in budgie-uia.8 and
+   compare the store files' times).
+7. [ ] App Lock on: "Log an expense" runs and Siri says only "Added to
+   Budgie."; "What's safe to spend" says "Budgie is locked. Open Budgie to
+   see this." and opening it shows the lock screen, then Home; Shortcuts'
+   transaction picker lists nothing; "Add Expense" from Control Center opens
+   the form only after the unlock.
+8. [ ] Hide balances on: reads say "••••" and a shortcut that shows the
+   result gets an empty value; the same shortcut with "Show Real Amount" on
+   gets the number. Set Hide Balances (toggle) from Shortcuts, and the
+   Home Screen widget follows.
+9. [ ] Focus filter: Settings > Focus > Work > Focus Filters > Budgie >
+   Hide Balances on. Turning Work on hides balances (app and widget);
+   turning it off puts them back. With Hide balances already on before the
+   Focus, it stays on after. With Budgie killed and the phone locked when a
+   scheduled Focus starts, note that balances are not hidden (known limit,
+   plan 5.5).
+10. [ ] Widget after a background log: with the Quick Actions widget on the
+    Home Screen, log an expense through Siri with Budgie killed; the
+    widget's cash flow updates within a few seconds.
+11. [ ] Edit and delete from Shortcuts: a shortcut that finds the latest
+    transaction, edits its amount (other fields empty) and then deletes it;
+    the delete asks "Delete <name>, <amount>, <date>?" first; the app shows
+    the edit, then the row gone. Pull the container and run
+    `--compare-pulled` (no problems).
+12. [ ] Quick actions, `budgetapp://` links and both widgets behave exactly
+    as before (the `SystemIntegrationUITests` cases, by hand).
+

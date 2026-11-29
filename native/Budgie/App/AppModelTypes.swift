@@ -7,12 +7,62 @@ enum AppIdentifiers {
     static let appGroup = WidgetShared.appGroup
 }
 
-/// What the Add sheet should open with (quick actions, deep links, widget).
-/// `.voice` opens the recording sheet, which continues into the add form
-/// with what was said (`VoiceDraft`).
-enum AddRoute: Equatable, Sendable, Identifiable {
-    case expense, income, voice
+/// What the Add sheet should open with (quick actions, deep links, widget,
+/// App Intents). `.voice` opens the recording sheet, which continues into
+/// the add form with what was said (`VoiceDraft`).
+///
+/// `.expense` / `.income` carry an optional `AddPrefill` (App Intents,
+/// APP_INTENTS_PLAN 3.4); quick actions and `budgetapp://` links always
+/// pass nil, so they open the empty form exactly as before. `.edit` opens
+/// a stored transaction's edit form (an "open transaction" intent); one
+/// whose row is gone by the time it may open is dropped
+/// (`takePendingAdd`).
+///
+/// No `static var expense` shorthand for `.expense(nil)`: a static member
+/// named like a case with a payload makes `case .expense:` patterns
+/// ambiguous, so call sites spell the nil.
+enum AddRoute: Hashable, Sendable, Identifiable {
+    case expense(AddPrefill?)
+    case income(AddPrefill?)
+    case voice
+    case edit(transactionID: String)
+
     var id: Self { self }
+}
+
+/// What an add route opens the form with (App Intents' optional
+/// parameters). Each field left nil is the empty form's own value: no
+/// amount, no description, the type's first category (or the rule
+/// suggestion the form makes, see `TransactionFormView`), and `model.now`
+/// as the date.
+///
+/// `amount` is kept only when finite (rule "Numbers": non-finite amounts
+/// are refused everywhere); the form shows it to two decimals and leaves
+/// the field empty for zero or less, as the voice prefill does. `date` is
+/// stored exactly as given (time of day included) unless the user picks a
+/// day: callers pass a `DartCalendar` value, usually a day at midnight.
+struct AddPrefill: Hashable, Sendable {
+    var amount: Double?
+    var description: String?
+    var category: String?
+    var date: DartDateTime?
+
+    init(amount: Double? = nil, description: String? = nil, category: String? = nil, date: DartDateTime? = nil) {
+        self.amount = amount.flatMap { $0.isFinite ? $0 : nil }
+        self.description = description
+        self.category = category
+        self.date = date
+    }
+
+    /// Nothing to prefill: the route is the plain add form.
+    var isEmpty: Bool { amount == nil && description == nil && category == nil && date == nil }
+}
+
+/// The shell's tabs (`MainView`), named here so the model can queue a tab
+/// switch (`AppModel.pendingTab`) and App Intents can map their tab enum
+/// onto it. The raw values are stable identifiers, never shown.
+enum AppTab: String, Hashable, Sendable, CaseIterable {
+    case home, worth, goals, spend, flow
 }
 
 enum ThemeMode: String, CaseIterable, Sendable {

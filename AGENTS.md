@@ -34,7 +34,9 @@ removing files (commit `project.pbxproj`).
 |---|---|
 | `native/BudgieCore/` | Swift package: store (byte-compatible with Flutter's `AtomicFinancialStore`), migration, Dart-exact dates/strings/numbers, domain logic. `cd native/BudgieCore && swift test` |
 | `native/Budgie/` | The app: `App/AppModel.swift` (single `@Observable` model; mutations `await persist(...)` and return the verified `Bool`), `Views/`, `DesignSystem/` (tokens, Gabarito / Spline Sans Mono, components) |
-| `native/BudgetWidgets/` | Home screen widgets (same `kind`s as Flutter) |
+| `native/Budgie/Intents/` | App Intents (Siri, Shortcuts, App Shortcuts, Focus filter): `IntentRuntime` (start-up, App Lock / Hide balances policy, the one model via `AppDependencyManager`), entities, intents, snippets. Data intents run in the app process and call existing `AppModel` mutations only (`native/docs/APP_INTENTS_PLAN.md`, UI_SPEC "App Intents and Siri") |
+| `native/Shared/` | Compiled into the app and the widget extension: widget keys, colours, and `Intents/ControlIntents.swift` (open-app intents behind the Control Center controls, no store access) |
+| `native/BudgetWidgets/` | Home screen widgets (same `kind`s as Flutter) and the iOS 18 Control Center controls (`BudgetControls.swift`, new kinds) |
 | `native/BudgieUITests/`, `native/BudgieAppTests/` | XCUITests per tab, accessibility audit, app unit tests |
 | `native/ParityHarness/`, `native/Fixtures/` | Dart tests that run the real Flutter code (exported from the `flutter-final` tag) to produce the committed fixtures, and verify Swift-written stores load in Flutter |
 | `native/docs/` | `FULL_APP_PLAN.md` (decisions, cross-cutting rules), `MIGRATION_SPEC.md` (store format, migration), `UI_SPEC.md`, `PARITY_GAPS.md` (every difference from Flutter), `PERFORMANCE.md`, `REAL_DEVICE_CHECKLISTS.md`, `archive/` (archived per-area specs in `archive/full-app/`, research notes, redesign plan) |

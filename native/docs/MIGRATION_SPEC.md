@@ -63,6 +63,7 @@ MUST: the Swift app and widget use exactly these values. Changing a widget
 | D12 | Widget data | App Group suite: `cashFlow` (Double), `cashFlowMonth` (String `yyyy-MM`), no prefix; Swift also writes `budgieHideBalances` (Bool, Flutter never reads it) | written after every verified transactions save and after load; the hide flag also on every Hide balances change |
 | D13 | Permissions | Face ID consent, notification state (none requested) | carried by iOS; `NSFaceIDUsageDescription` kept verbatim |
 | D14 | Placed widgets, quick actions | SpringBoard | preserved by keeping kinds and types (section 11) |
+| D15 | App Intents Focus flag (Swift only) | `native.intents.hideBalancesSetByFocus` (CFBoolean `true`, absent otherwise; never stored false) | written by the Hide balances Focus filter (`AppModel+IntentSettings.swift`): set while Hide balances is on only because a Focus turned it on, so the Focus ending puts the user's own setting back; cleared when the Focus ends, `SetHideBalancesIntent` runs or the Settings toggle changes the setting. Flutter never sees it (`native.` prefix); missing on upgrade means "not set by a Focus". The setting itself stays `appSettings.hideBalances` + `flutter.hide_balances` (D8) |
 
 Not present (verified): Keychain items, files in `Documents/`, files in the App
 Group container, local notifications, background modes.

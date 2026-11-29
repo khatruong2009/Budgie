@@ -30,6 +30,12 @@ available; the status column records how it matches Flutter.
 | CSV import | ledger | Available: Settings > Import from CSV (document picker, counts-only confirmation, one-commit import). Parser, decode, validation, dedupe, copy and the import match Flutter (Fixtures/csvimport); differences under "CSV import" below. |
 | Month picker limited to the selected year | UI state | Fixed (D13): Home's month panel has a year stepper above the wheel, and the wheel always shows the selected month. |
 
+Swift-only additions (no Flutter counterpart):
+
+| Feature | Stored in | Status |
+|---|---|---|
+| App Intents: Siri, Shortcuts, App Shortcuts, Action button, Control Center controls, Hide balances Focus filter (APP_INTENTS_PLAN.md) | nothing new in the store; one `native.` preference (`native.intents.hideBalancesSetByFocus`, MIGRATION_SPEC section 3, D15) | Swift only: the Flutter app has no intents and ignores them. Every intent calls an existing `AppModel` mutation (add transaction, update or delete transaction, allocate to a goal, add a goal, update a net worth entry, generate due recurring, Hide balances), so it writes exactly the records the matching form writes. A downgrade to 3.4.0 loses nothing: the store format is unchanged, the Focus flag is filtered out by Flutter's `flutter.` prefix, and the App Shortcuts and controls simply disappear with the Swift build (a control already placed in Control Center shows as unavailable). Quick actions, `budgetapp://` links and widget kinds are unchanged. Copy and behaviour: UI_SPEC "App Intents and Siri". |
+
 ## Flutter behaviour reproduced on purpose (approved Q1; fix in both apps later)
 
 - Weekly/biweekly recurrences advance by 7/14 x 24 hours of elapsed time,

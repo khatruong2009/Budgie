@@ -1,3 +1,4 @@
+import BudgieCore
 import UIKit
 import XCTest
 
@@ -8,10 +9,10 @@ final class RoutingTests: XCTestCase {
     func testDeepLinksAndShortcutsMapLikeTheFlutterApp() {
         let model = AppModel()
         for (link, route) in [
-            ("budgetapp://add-income", AddRoute.income), ("budgetapp://add_income", .income),
-            ("budgetapp://add-expense", .expense), ("budgetapp://add_expense", .expense),
+            ("budgetapp://add-income", AddRoute.income(nil)), ("budgetapp://add_income", .income(nil)),
+            ("budgetapp://add-expense", .expense(nil)), ("budgetapp://add_expense", .expense(nil)),
             ("budgetapp://voice-add", .voice), ("budgetapp://voice_add", .voice),
-            ("budgetapp:///voice-add", .voice), ("budgetapp:///voice_add", .voice), ("budgetapp:///add-income", .income),
+            ("budgetapp:///voice-add", .voice), ("budgetapp:///voice_add", .voice), ("budgetapp:///add-income", .income(nil)),
         ] {
             model.pendingAdd = nil
             model.open(URL(string: link)!)
@@ -20,7 +21,7 @@ final class RoutingTests: XCTestCase {
         model.pendingAdd = nil
         model.open(URL(string: "budgetapp://unknown")!)
         XCTAssertNil(model.pendingAdd)
-        for (type, route) in [("action_add_expense", AddRoute.expense), ("action_add_income", .income), ("action_voice_add", .voice)] {
+        for (type, route) in [("action_add_expense", AddRoute.expense(nil)), ("action_add_income", .income(nil)), ("action_voice_add", .voice)] {
             model.pendingAdd = nil
             model.handleShortcut(type)
             XCTAssertEqual(model.pendingAdd, route, type)
@@ -37,11 +38,11 @@ final class RouteGateTests: XCTestCase {
         XCTAssertFalse(model.canOpenRoutes)
         model.open(URL(string: "budgetapp://add-income")!)
         XCTAssertNil(model.takePendingAdd())
-        XCTAssertEqual(model.pendingAdd, .income, "the route is kept for later")
+        XCTAssertEqual(model.pendingAdd, .income(nil), "the route is kept for later")
         XCTAssertFalse(model.isLocked, "no data, no lock")
         model.sessionUnlocked = true
         model.sessionUnlocked = false
-        XCTAssertEqual(model.pendingAdd, .income)
+        XCTAssertEqual(model.pendingAdd, .income(nil))
     }
 
     /// A voice link or quick action waits like any other route: no recording
@@ -55,6 +56,116 @@ final class RouteGateTests: XCTestCase {
         model.handleShortcut("action_voice_add")
         XCTAssertNil(model.takePendingAdd())
         XCTAssertEqual(model.pendingAdd, .voice)
+    }
+}
+
+/// The routes App Intents queue (APP_INTENTS_PLAN 3.4): a prefilled add
+/// form, a stored transaction's edit form and a tab, behind the same gate
+/// as a quick action.
+@MainActor
+final class IntentRouteTests: XCTestCase {
+    private var scratch: Scratch!
+
+    override func setUp() async throws {
+        scratch = try Scratch()
+    }
+
+    override func tearDown() async throws {
+        scratch.remove()
+    }
+
+    /// Links and quick actions never carry a prefill: the form they open is
+    /// the empty one, as before the intents.
+    func testLinksAndShortcutsCarryNoPrefill() {
+        let model = AppModel()
+        model.open(URL(string: "budgetapp://add-expense")!)
+        XCTAssertEqual(model.pendingAdd, .expense(nil))
+        model.handleShortcut("action_add_income")
+        XCTAssertEqual(model.pendingAdd, .income(nil))
+    }
+
+    func testAddFormRoutesCarryThePrefill() {
+        let model = AppModel()
+        let day = DartCalendar(timeZone: .autoupdatingCurrent).date(2026, 11, 3)
+        let prefill = AddPrefill(amount: 12.5, description: "Coffee", category: "Food", date: day)
+        model.openAddForm(.expense, prefill: prefill)
+        XCTAssertEqual(model.pendingAdd, .expense(prefill))
+        model.openAddForm(.income, prefill: AddPrefill(description: "Salary"))
+        XCTAssertEqual(model.pendingAdd, .income(AddPrefill(description: "Salary")))
+        model.openAddForm(.income, prefill: AddPrefill())
+        XCTAssertEqual(model.pendingAdd, .income(nil), "an empty prefill is the plain form")
+        model.openAddForm(.expense)
+        XCTAssertEqual(model.pendingAdd, .expense(nil))
+    }
+
+    /// Rule "Numbers": a non-finite amount is never carried into the form.
+    func testNonFiniteAmountsAreDropped() {
+        XCTAssertNil(AddPrefill(amount: .nan).amount)
+        XCTAssertNil(AddPrefill(amount: .infinity).amount)
+        XCTAssertNil(AddPrefill(amount: -.infinity).amount)
+        XCTAssertTrue(AddPrefill(amount: .nan).isEmpty)
+        XCTAssertEqual(AddPrefill(amount: 0).amount, 0, "zero is kept; the form leaves the field empty")
+    }
+
+    /// A prefilled route waits behind the gate like any other and comes
+    /// out unchanged once routes may open.
+    func testPrefilledRoutesWaitAndOpenUnchanged() async {
+        let model = scratch.makeModel()
+        let prefill = AddPrefill(amount: 4, description: "Bus")
+        model.openAddForm(.expense, prefill: prefill)
+        XCTAssertNil(model.takePendingAdd(), "not started yet")
+        XCTAssertEqual(model.pendingAdd, .expense(prefill))
+        await model.start()
+        XCTAssertTrue(model.canOpenRoutes)
+        XCTAssertEqual(model.takePendingAdd(), .expense(prefill))
+        XCTAssertNil(model.pendingAdd)
+    }
+
+    func testPendingTabWaitsForTheGate() async {
+        let model = scratch.makeModel()
+        model.openTab(.goals)
+        XCTAssertNil(model.takePendingTab(), "not started yet")
+        XCTAssertEqual(model.pendingTab, .goals, "the tab is kept for later")
+        await model.start()
+        XCTAssertEqual(model.takePendingTab(), .goals)
+        XCTAssertNil(model.pendingTab)
+        XCTAssertNil(model.takePendingTab())
+    }
+
+    func testPendingTabWaitsForTheTour() async throws {
+        let tour = try Scratch(onboardingCompleted: false)
+        defer { tour.remove() }
+        let model = await tour.start()
+        XCTAssertTrue(model.showsOnboarding)
+        model.openTab(.flow)
+        XCTAssertNil(model.takePendingTab(), "a tab waits for the tour")
+        model.completeOnboarding()
+        XCTAssertEqual(model.takePendingTab(), .flow)
+    }
+
+    func testAppTabsAreTheShellsTabs() {
+        XCTAssertEqual(AppTab.allCases, [.home, .worth, .goals, .spend, .flow])
+        XCTAssertEqual(AppTab.allCases.map(\.rawValue), ["home", "worth", "goals", "spend", "flow"])
+    }
+
+    /// An edit route opens a stored row; one whose row has gone by the time
+    /// it may open is taken and dropped, never presented.
+    func testEditRouteOpensOnlyAStoredTransaction() async throws {
+        let model = await scratch.start()
+        let today = DartCalendar(timeZone: .autoupdatingCurrent).now()
+        let added = await model.addTransaction(type: .expense, description: "Lunch", amount: 9.5, category: "Food", date: today)
+        XCTAssertTrue(added)
+        let id = try XCTUnwrap(model.data?.transactions.first?.id)
+        XCTAssertEqual(model.transactionRecord(id: id)?.description, "Lunch")
+
+        model.openEditForm(transactionID: id)
+        XCTAssertEqual(model.takePendingAdd(), .edit(transactionID: id))
+
+        model.openEditForm(transactionID: id)
+        await model.deleteTransaction(id: id)
+        XCTAssertNil(model.transactionRecord(id: id))
+        XCTAssertNil(model.takePendingAdd(), "the row is gone")
+        XCTAssertNil(model.pendingAdd, "and the route with it")
     }
 }
 
@@ -127,7 +238,7 @@ final class AddFormPresenterTests: XCTestCase {
         show(root)
         root.present(sheet, animated: false)
         settle { AddFormPresenter.presenter(above: root) != nil }
-        var pending: AddRoute? = .income
+        var pending: AddRoute? = .income(nil)
         let take = { () -> AddRoute? in
             defer { pending = nil }
             return pending
@@ -136,11 +247,11 @@ final class AddFormPresenterTests: XCTestCase {
         sheet.dismissing = true
         XCTAssertNil(AddFormPresenter.presenter(above: root), "the top is being dismissed")
         XCTAssertNil(AddFormPresenter.open(above: root, take: take) { _ in UIViewController() })
-        XCTAssertEqual(pending, .income, "not taken while nothing can present it")
+        XCTAssertEqual(pending, .income(nil), "not taken while nothing can present it")
         sheet.dismissing = false
         sheet.presenting = true
         XCTAssertNil(AddFormPresenter.open(above: root, take: take) { _ in UIViewController() })
-        XCTAssertEqual(pending, .income, "not taken mid-presentation either")
+        XCTAssertEqual(pending, .income(nil), "not taken mid-presentation either")
 
         // Once the transition is over it opens, over the sheet.
         sheet.presenting = false
@@ -154,7 +265,7 @@ final class AddFormPresenterTests: XCTestCase {
         let root = UIViewController()
         show(root)
         var opened: [UIViewController] = []
-        for route in [AddRoute.expense, .income, .expense] {
+        for route in [AddRoute.expense(nil), .income(nil), .expense(nil)] {
             settle { AddFormPresenter.presenter(above: root) != nil }
             let form = UIViewController()
             XCTAssertNil(AddFormPresenter.open(above: root, take: { route }) { _ in form })
@@ -169,8 +280,8 @@ final class AddFormPresenterTests: XCTestCase {
     /// the caller to queue again.
     func testARefusedPresentationHandsTheRouteBack() {
         show(Refusing())
-        let refused = AddFormPresenter.open(above: window.rootViewController, take: { .income }) { _ in UIViewController() }
-        XCTAssertEqual(refused, .income)
+        let refused = AddFormPresenter.open(above: window.rootViewController, take: { .income(nil) }) { _ in UIViewController() }
+        XCTAssertEqual(refused, .income(nil))
     }
 
     /// A host with no form over it is about to show its form or to dismiss
@@ -180,7 +291,7 @@ final class AddFormPresenterTests: XCTestCase {
         show(root)
         root.shown = UIViewController()
         XCTAssertIdentical(AddFormPresenter.presenter(above: root), root.shown)
-        root.shown = AddFormHost(route: .income, model: AppModel())
+        root.shown = AddFormHost(route: .income(nil), model: AppModel())
         XCTAssertNil(AddFormPresenter.presenter(above: root))
     }
 
@@ -209,7 +320,7 @@ final class AddFormPresenterTests: XCTestCase {
 
         // Other routes still stack over the voice flow.
         let form = UIViewController()
-        XCTAssertNil(AddFormPresenter.open(above: root, take: { .expense }) { _ in form })
+        XCTAssertNil(AddFormPresenter.open(above: root, take: { .expense(nil) }) { _ in form })
         XCTAssertIdentical(form.presentingViewController, voice)
 
         // Once the voice host is gone a new voice route opens again.
