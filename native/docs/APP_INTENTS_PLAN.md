@@ -1,0 +1,350 @@
+# App Intents: implementation plan
+
+Status: proposal (2026-11-29). Nothing here is built yet. Once a phase
+lands, its screen and behaviour notes move to their owner docs (`UI_SPEC.md`,
+`PARITY_GAPS.md`, `REAL_DEVICE_CHECKLISTS.md`), and this file keeps only the
+decisions and what is still to do.
+
+## 1. Goal and scope
+
+Expose Budgie's main actions and numbers to the system through the App
+Intents framework: Siri, Shortcuts, Spotlight's App Shortcuts, the Action
+button, Control Center (iOS 18+), automations and, later, interactive
+widgets. Users should be able to say "Log a $12 expense in Budgie", ask
+"What's safe to spend in Budgie?", or build an automation that tops up a
+goal on payday, without opening the app.
+
+Out of scope: any network layer (AGENTS.md), any change to the store
+format, Apple Intelligence assistant schemas (there is no finance domain to
+adopt), and Live Activities.
+
+## 2. What exists today
+
+| Entry point | Code | Notes |
+|---|---|---|
+| Quick actions | `AppModel.registerShortcuts()`, `handleShortcut(_:)` (`App/AppModel+Routing.swift`) | Three dynamic items, same types and order as Flutter (`action_add_expense`, `action_add_income`, `action_voice_add`). |
+| Deep links | `AppModel.open(_:)`, `SceneDelegate` | `budgetapp://add-income`, `add-expense`, `voice-add` (and `_` forms). |
+| Widgets | `BudgetWidgets/BudgetWidgets.swift` | `BudgetQuickActions`, `BudgetVoiceAdd`: static, link via URL. Read cash flow from the App Group (`WidgetShared`). |
+| Routing | `AppModel.pendingAdd: AddRoute?`, `takePendingAdd()`, `canOpenRoutes`, `AddFormPresenter` | A route waits for bootstrap, App Lock, onboarding and a running restore, then opens over whatever is showing (D14). |
+
+Facts that shape the design:
+
+- **The store lives in the app's Application Support, not the App Group.**
+  The widget extension cannot read or write financial data; only the app
+  process can. So every data intent is compiled into the **app target** and
+  runs in the app process (iOS launches it in the background when needed).
+- **One model.** `AppDelegate.model` is the single `@MainActor @Observable`
+  `AppModel`. Intents must use that instance, never a second `AppModel`
+  (two models would race on the same store file and the persistence
+  tracker).
+- **Bootstrap waits for protected data** (`ProtectedDataMonitor`, store file
+  `completeUntilFirstUserAuthentication`) and runs migrations and the
+  recurring generator. An intent that runs before the first unlock after a
+  reboot cannot read anything.
+- **Mutations** go through `AppModel` methods that `await persist(...)` and
+  return a verified `Bool` / `SaveOutcome`. Writes already update the widget
+  (`transactionsChanged()` → `syncWidget()`).
+- **App Lock** (`appSettings.appLockEnabled`) gates the UI with Face ID /
+  passcode, and **Hide balances** masks amounts in the app and the widget
+  (D12). Siri and Shortcuts are a way around both unless the intents honour
+  them (section 4).
+- Minimum iOS is 17 (D17). App Intents, `AppShortcutsProvider`,
+  `AppEntity`, `AppDependencyManager` and interactive widget buttons are
+  iOS 16/17; `ControlWidget` and `IndexedEntity` are iOS 18 and need
+  `#available` gates.
+
+## 3. Architecture
+
+### 3.1 Files and targets
+
+New folder `native/Budgie/Intents/` (app target only):
+
+| File | Contents |
+|---|---|
+| `IntentRuntime.swift` | `@MainActor` helper every intent calls first: `await model.start()`, then maps the model's state to an `IntentError` (below). Registered once in `AppDelegate.didFinishLaunching` with `AppDependencyManager.shared.add { AppDelegate.model }`; intents read it with `@Dependency var model: AppModel`. |
+| `IntentError.swift` | `enum BudgieIntentError: Error, CustomLocalizedStringResourceConvertible`: `.deviceLocked` ("Unlock your iPhone first"), `.storeUnavailable` (phase `.blocked`), `.appLocked` (section 4), `.restoring`, `.notSaved` (persist returned false: "Saved on this iPhone's memory only; open Budgie and tap Retry"), `.rejected(String)` (validation copy the form would show), `.notFound`. |
+| `Entities/*.swift` | `CategoryEntity`, `GoalEntity`, `AccountEntity`, `TagEntity`, later `TransactionEntity`, each with its `EntityQuery`. |
+| `Enums.swift` | `TransactionTypeAppEnum` (expense, income), `BudgieTabAppEnum` (Home, Worth, Goals, Spend, Flow), `MonthAppEnum`-free: months are a `Date` parameter converted once (3.3). |
+| `OpenIntents.swift`, `TransactionIntents.swift`, `GoalIntents.swift`, `WorthIntents.swift`, `ReadIntents.swift`, `SettingsIntents.swift` | The intents (section 5). |
+| `BudgieShortcuts.swift` | `AppShortcutsProvider` (section 6). |
+| `Snippets/*.swift` | Small SwiftUI result views (they run in the app process, so the design system and fonts are available). |
+
+`native/Shared/Intents/` (compiled into both the app and the widget
+extension) holds only the **open-app** intents that Control Center controls
+and widget buttons need (section 7). They carry no data logic.
+
+Regenerate the project with `xcodegen generate` and commit `project.pbxproj`.
+No `project.yml` changes are needed beyond the new source paths (they are
+inside existing `sources` folders).
+
+### 3.2 The intent lifecycle
+
+Every data intent follows the same steps, in `IntentRuntime.run { model in ... }`:
+
+1. `await model.start()` (a no-op once `.ready`). If protected data is not
+   available, do **not** wait indefinitely (bootstrap deliberately has no
+   timeout): check `UIApplication.shared.isProtectedDataAvailable` first and
+   throw `.deviceLocked`. Intents that touch data also set
+   `static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication`,
+   so iOS asks for the device passcode before running from the Lock Screen
+   (this is the device unlock, not App Lock).
+2. `phase == .blocked` → `.storeUnavailable`. `isRestoring` → `.restoring`
+   (a write during a restore is refused today by `persist`; reads would show
+   data about to be replaced).
+3. App Lock and Hide balances policy (section 4).
+4. Validate exactly as the matching form does (reuse its validation
+   helpers; reject non-finite amounts; Dart-equivalent `trim`).
+5. Call the existing `AppModel` mutation. `false` / `.failed` → `.notSaved`
+   (memory is changed; the unsaved banner and the background retry take
+   over, as for any failed save). `.rejected` → `.rejected(copy)`.
+6. Return a value (for Shortcuts), a dialog (for Siri) and, where useful, a
+   snippet view.
+
+No intent writes to the store directly or adds a new mutation path. If an
+intent needs something the model cannot do yet, the method is added to
+`AppModel` (and to BudgieCore with a Dart-oracle fixture where it is a
+calculation), and the UI can use it too.
+
+### 3.3 Dates, money and strings at the boundary
+
+- App Intents hand over `Date`. Convert once, in one helper
+  (`DartDateTime(date:timeZone:)` via `model.calendar`), to the local
+  calendar day, then use only `DartDateTime` / `DartCalendar` (rule
+  "Dates and time"). A transaction date with no time keeps what the form
+  stores for a picked day. Unit-test the helper across DST in New York,
+  Santiago and Beirut (the zones `verify-swift-output-in-dart.sh` uses).
+- Amounts are `Double` parameters with
+  `@Parameter(..., inclusiveRange:)` > 0, checked for `isFinite`. Not
+  `IntentCurrencyAmount`: the app has one base currency
+  (`appSettings.baseCurrency`) and stores plain numbers; a currency picker
+  in Shortcuts would suggest a conversion the app does not do.
+- Every amount in a dialog or snippet goes through `model.moneyFormatter`,
+  so Hide balances and the locale override apply.
+- Entity queries that match names (Siri "in Dining") compare with the same
+  case-insensitive rule the app's pickers use; ordering follows the app's
+  lists (categories in `sortOrder`, goals in `SavingsGoalRecord.sorted`).
+
+### 3.4 Routes that open the app
+
+Open-app intents reuse the existing route queue: set `model.pendingAdd`
+(or a new pending route) and let `MainView` / `AddFormPresenter` open it
+when `canOpenRoutes` is true, exactly as a quick action does. This keeps
+App Lock, onboarding and restore gating in one place.
+
+Two route additions:
+
+- `AddRoute` gains an optional prefill: `case expense(Prefill?)`,
+  `income(Prefill?)` (amount, description, category, date), carried into
+  `TransactionFormView` the way the voice flow's draft already is. The URL
+  and quick-action paths keep passing `nil`, so their behaviour is
+  unchanged (`RoutingTests`).
+- A `pendingTab: MainView.Tab?` (and later `pendingGoal` / `pendingAccount`)
+  that `MainView` consumes to switch tabs and push a detail page. Move
+  `MainView.Tab` to `AppModelTypes.swift` so the model can name it.
+
+Open-app intents use `static let openAppWhenRun = true` on iOS 17 (and
+`supportedModes = .foreground` where the iOS 26 SDK requires it, behind
+`#available`).
+
+## 4. Privacy: App Lock and Hide balances (owner decision)
+
+Siri can speak results on a locked phone and Shortcuts can pass numbers to
+other apps, so the intents must not undo App Lock or Hide balances.
+
+Proposed policy (**Q1, needs approval**):
+
+| Intent kind | App Lock off | App Lock on |
+|---|---|---|
+| Open the app (add form, voice, tab) | Opens | Opens; the lock screen shows first (existing route gating). |
+| Write without reading back (log a transaction, add to a goal, update a balance) | Runs in the background | Runs, but the dialog confirms without amounts or totals ("Added to Budgie"). Alternative: refuse and offer to open the app. |
+| Read (safe to spend, summaries, net worth, goal progress) | Runs; amounts masked when Hide balances is on | Refuses with "Budgie is locked. Open Budgie to see this" and a `needsToContinueInForegroundError` continuation that opens Home. |
+| Entity queries (category, goal, account names for parameters) | Returns names | Goal and account names are returned (they appear in Shortcuts' editor); balances and amounts are never part of an entity's display representation. |
+
+Hide balances on: read intents still return the real number as the
+Shortcuts output value only if **Q2** approves (an automation the user built
+needs it); dialogs and snippets always show the masked form.
+
+Spotlight indexing of goals or accounts (`IndexedEntity`, iOS 18) is off
+while App Lock is on, never includes amounts, and is removed
+(`CSSearchableIndex.deleteAll`) when App Lock turns on or a restore
+completes.
+
+Record the approved policy in `PARITY_GAPS.md` (Swift-only feature) and the
+App Lock section of `UI_SPEC.md`.
+
+## 5. Intent catalogue
+
+Priority: **P1** ships first, **P2** next, **P3** later or only if asked.
+
+### 5.1 Open the app (foreground)
+
+| Intent | Parameters | Does | P |
+|---|---|---|---|
+| `AddExpenseIntent` / `AddIncomeIntent` | optional amount, description, category, date | Opens the add form, prefilled (3.4). Same form, same Save. | P1 |
+| `AddByVoiceIntent` | none | `pendingAdd = .voice`. Voice stays foreground-only (FULL_APP_PLAN section 6), so this never records in the background. | P1 |
+| `OpenTabIntent` | tab (`BudgieTabAppEnum`) | Switches tab. | P2 |
+| `OpenGoalIntent` / `OpenAccountIntent` | goal / account entity | Goals tab or Worth account history for that item. Also the `OpenIntent` target for those entities (Spotlight taps). | P3 |
+
+These three P1 intents replace nothing: quick actions and `budgetapp://`
+links stay, byte for byte, because Flutter-era home screens, widgets and
+the `SystemIntegrationUITests` depend on them.
+
+### 5.2 Transactions (background)
+
+| Intent | Parameters | Does | P |
+|---|---|---|---|
+| `LogTransactionIntent` | type (default expense), amount, description, optional category, optional date (default today), optional tags | `model.addTransaction`. With no category, apply `gatedSuggestion(type:description:amount:)` (the form's rule suggestion), else the type's default category as the form does. Dialog: "Added $12.50 Coffee to Dining." Returns a `TransactionEntity` once that exists, else the id string. | P1 |
+| `GenerateDueRecurringIntent` | none | `model.generateDueNow()`; returns the count. Mostly redundant (launch already generates), useful for automations. | P3 |
+
+No delete or edit-transaction intents in this plan: they need a
+`TransactionEntity` query over the ledger, which is a larger privacy and
+performance question (P3, section 9).
+
+### 5.3 Goals and Worth (background)
+
+| Intent | Parameters | Does | P |
+|---|---|---|---|
+| `AddToGoalIntent` | goal entity, amount | `model.allocateToSavingsGoal` (no transaction, as in the app). When it completes the goal, the dialog says so; the in-app celebration is not shown. | P1 |
+| `UpdateAccountBalanceIntent` | account entity, amount, optional date | `model.updateNetWorthEntry` with the entity's current name and type and a snapshot for the date's month (same rules as the Worth editor's "update balance"). | P2 |
+| `AddGoalIntent` | name, target, target date | `model.addSavingsGoal` (the form's validation). | P3 |
+
+### 5.4 Reads (background, return values)
+
+| Intent | Returns | Source | P |
+|---|---|---|---|
+| `GetSafeToSpendIntent` | safe to spend, daily allowance | `SafeToSpendBreakdown` for the current month, as Home's hero | P1 |
+| `GetMonthSummaryIntent` | income, expenses, net for a month (default current) | `model.ledger.summary(forMonth:)` | P1 |
+| `GetBudgetStatusIntent` | spent, limit, remaining for a category | `budgetOverview(forMonth:)` | P2 |
+| `GetNetWorthIntent` | net worth, change vs last month | `currentWorthCache()` / `netWorthChange(forMonth:)` | P2 |
+| `GetGoalProgressIntent` | saved, target, percent | the goal record | P2 |
+
+Each returns `ReturnsValue<Double>` (or a small `AppEntity`/struct with
+named properties where there are several numbers) plus a dialog and a
+snippet that reuses the design system's card look. Percentages use
+`DartFixed.toStringAsFixed`. Values are the same functions the screens call,
+so no new calculation and no new fixture; any helper that has to be
+extracted into BudgieCore gets one.
+
+### 5.5 Settings (background)
+
+| Intent | Does | P |
+|---|---|---|
+| `SetHideBalancesIntent` (on, off, toggle) | `model.setHideBalances`; widget follows via `syncWidgetPrivacy()`. | P2 |
+| `HideBalancesFocusFilter` (`SetFocusFilterIntent`) | Hide balances while a Focus is on (e.g. Work), restore the user's own setting after. Needs a "set by Focus" flag kept in preferences, not the store. | P3 |
+
+No intents turn App Lock off or change currency or locale.
+
+### 5.6 Entities
+
+| Entity | id | Display | Query |
+|---|---|---|---|
+| `CategoryEntity` | `CategoryInfo.id` (plus type) | name, SF Symbol from the category's icon mapping | `categoryDefinitions(type:includeArchived: false)`; string search by name; suggested = the type's list in order. Parameter filtered by the chosen transaction type through `@IntentParameterDependency`. |
+| `GoalEntity` | goal id | name | `savingsGoals`; incomplete goals suggested first. |
+| `AccountEntity` | net worth entry id | name, asset or liability | `data.netWorthEntries` (non-deleted). |
+| `TagEntity` | tag id | name | `model.tags`. |
+
+Transactions store the category **name**; the intent resolves the entity
+back to the name at perform time and fails with `.notFound` if it was
+renamed or archived since the shortcut was built.
+
+## 6. App Shortcuts (Siri phrases, Spotlight, Action button)
+
+`BudgieShortcuts: AppShortcutsProvider` (at most 10). Every phrase contains
+`\(.applicationName)`. Proposed set:
+
+1. Log an expense: "Log an expense in \(.applicationName)", "Add an expense to \(.applicationName)" → `LogTransactionIntent` (expense), asks for amount and description.
+2. Log income → `LogTransactionIntent` (income).
+3. Add by voice: "Add a transaction by voice in \(.applicationName)" → `AddByVoiceIntent`.
+4. Safe to spend: "What's safe to spend in \(.applicationName)" → `GetSafeToSpendIntent`.
+5. This month: "How am I doing this month in \(.applicationName)" → `GetMonthSummaryIntent`.
+6. Add to a goal: "Add money to \(\.$goal) in \(.applicationName)" → `AddToGoalIntent` (parameterised phrase; call `BudgieShortcuts.updateAppShortcutParameters()` after goal changes).
+7. Update a balance: "Update \(\.$account) in \(.applicationName)" (P2).
+8. Net worth (P2).
+
+Titles, SF Symbols and `shortTitle`s match the app's copy; the tile colour
+uses `AppShortcutsProvider.shortcutTileColor`. English only, as the app.
+
+`updateAppShortcutParameters()` is called from the goal and account
+mutation paths (once per saved change, not per render).
+
+## 7. Control Center, Lock Screen and widgets
+
+- **Controls (iOS 18+, P2).** Add `ControlWidgetButton`s to the widget
+  bundle, behind `if #available(iOS 18, *)`: "Add Expense", "Add Income",
+  "Add by Voice". Their intents live in `native/Shared/Intents/` (built into
+  both targets) and only open the app with the matching route, so they need
+  no store access. A spike must first confirm on a device that an
+  `openAppWhenRun` intent compiled into both targets runs its `perform()` in
+  the app process on iOS 18 and 26 (and that the route then opens over a
+  presented sheet, as `RouteOverPresentationUITests` checks for links).
+  These also give Action button and Lock Screen placements.
+- **Interactive widget buttons (P3).** Buttons on a widget run their intent
+  in the extension, which cannot reach the store. Converting the existing
+  `widgetURL` / `Link`s to intents is therefore no gain, and the URLs must
+  stay for Flutter parity. Leave the widgets as they are. A future
+  "log a usual expense" widget would need the store (or a write queue) in
+  the App Group, which is a store-format change: out of scope.
+- **Widget kinds, families and App Group keys stay unchanged** (UI_SPEC,
+  Home screen widgets).
+
+## 8. Phases
+
+| Phase | Contents | Size |
+|---|---|---|
+| 0. Decisions and spike | Q1-Q4 answered. Spike: a throwaway intent that runs `model.start()` from Shortcuts with the app killed, on a device after reboot (before and after first unlock), with App Lock on. Confirms 3.2 step 1 and the dependency injection with the UIKit lifecycle (`AppDelegate` / `Runner.SceneDelegate`). | S |
+| 1. Foundations | `IntentRuntime`, errors, `AppDependencyManager` registration, date helper and tests, `AddRoute` prefill, `pendingTab`, `CategoryEntity`, `GoalEntity`, enums. | M |
+| 2. P1 intents | Add expense / income / voice (open), `LogTransactionIntent`, `AddToGoalIntent`, `GetSafeToSpendIntent`, `GetMonthSummaryIntent`, App Shortcuts 1-6, snippets. | M |
+| 3. P2 | `OpenTabIntent`, `AccountEntity`, `UpdateAccountBalanceIntent`, budget / net worth / goal reads, Hide balances intent, Control Center controls. | M |
+| 4. P3 (optional) | Focus filter, `IndexedEntity` / Spotlight, open-entity intents, `AddGoalIntent`, recurring, `TransactionEntity` and edit/delete. | M-L |
+| 5. Docs and release | PARITY_GAPS, UI_SPEC, REAL_DEVICE_CHECKLISTS, privacy label review (no new data leaves the device), App Store "What's New". | S |
+
+Each phase is a separate PR that passes the gates in section 10.
+
+## 9. Open questions
+
+- **Q1** App Lock policy for background writes (section 4): confirm without amounts (proposed), or refuse and open the app?
+- **Q2** With Hide balances on, may read intents still return the real number as the Shortcuts output value (dialogs stay masked)?
+- **Q3** Should `LogTransactionIntent` apply categorisation rules automatically when no category is given (proposed), or always ask?
+- **Q4** Is Spotlight indexing of goal and account names wanted at all (P3)?
+- **Q5** `TransactionEntity` (find, edit, delete transactions from Shortcuts): wanted? It needs a query over `LedgerIndex` with limits, and puts descriptions into Shortcuts.
+
+## 10. Testing and verification
+
+- **App unit tests** (`BudgieAppTests/IntentTests.swift`): each intent's
+  `perform()` against an `AppModel` on a scratch Application Support and
+  preferences suite (as the other model tests do), injected through the
+  dependency. Cases: happy path, non-finite or zero amount, unknown or
+  archived category, renamed goal, App Lock on, Hide balances on, restore
+  running, failed save (`.notSaved`), store blocked. Plus routing tests for
+  the prefilled `AddRoute` and `pendingTab`, and the date helper across DST.
+- **Store parity:** intents only call existing mutations, so the format does
+  not change, but run `native/scripts/verify-swift-output-in-dart.sh` on a
+  store written by `LogTransactionIntent`, `AddToGoalIntent` and
+  `UpdateAccountBalanceIntent` (New York, Santiago, Beirut) to prove the
+  boundary conversions write the same records as the forms.
+- **UI tests:** extend `RouteOverPresentationUITests` with the open-app
+  intents (run through a DEBUG launch hook that calls the intent, since
+  XCUITest cannot drive Siri); keep `SystemIntegrationUITests` and
+  `system_flow.sh` green to prove quick actions and links are untouched.
+- **Accessibility:** snippets use the design system's text styles, VoiceOver
+  labels and a Reduce Motion path; add them to the accessibility audit
+  screens.
+- **Real device** (`REAL_DEVICE_CHECKLISTS.md`, new section): Siri phrases,
+  Shortcuts with the app killed, Lock Screen run (passcode prompt), first
+  run after reboot (`.deviceLocked`), App Lock on, Hide balances on, Action
+  button, Control Center controls on iOS 18 and 26, widget value updating
+  after a background log.
+- **Gates before each PR:** `cd native/BudgieCore && swift test`,
+  `xcodegen generate`, a zero-warning simulator build (Swift 6 strict
+  concurrency: intents are `@MainActor` where they touch the model), and
+  `native/scripts/ui_flow.sh`.
+
+## 11. Doc updates when it lands
+
+- `PARITY_GAPS.md`, "Features added after the MVP": App Intents are
+  Swift-only; the Flutter app ignores them, and an in-place downgrade to
+  3.4.0 loses nothing (no store or preference format change; a Focus
+  filter flag, if built, is a Swift-only preference).
+- `UI_SPEC.md`: snippets, the intent copy, and the App Lock section.
+- `MIGRATION_SPEC.md` section 3: any new preference key (Focus filter).
+- `AGENTS.md`: add `Budgie/Intents/` to the native table.
