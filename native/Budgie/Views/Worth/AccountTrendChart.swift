@@ -10,21 +10,27 @@ struct AccountTrendChart: View {
     let color: Color
     let formatter: MoneyFormatter
 
+    private var dateRange: String {
+        guard let first = history.first, let last = history.last else { return "" }
+        let start = DartDateFormat.yMMMd(first.recordedAt)
+        let end = DartDateFormat.yMMMd(last.recordedAt)
+        return start == end ? start : start + " to " + end
+    }
+
     var body: some View {
         if let last = history.last {
             GlowCard(padding: 0) {
                 VStack(alignment: .leading, spacing: Metrics.spacingM) {
-                    HStack(spacing: Metrics.spacingS) {
+                    RowOrColumn(spreads: true) {
                         VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
                             Text("Trend")
                                 .textStyle(.cardTitle)
                                 .foregroundStyle(BudgieColor.textPrimary)
                                 .accessibilityAddTraits(.isHeader)
-                            Text(NetWorthText.trendRange(history))
+                            Text(dateRange)
                                 .textStyle(.rowSubtitle)
                                 .foregroundStyle(BudgieColor.textSecondary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         PillChip(label: formatter.formatCompact(last.amount), color: color, style: .badgeSmall)
                             .accessibilityLabel("Latest \(formatter.formatCompact(last.amount))")
                     }
@@ -51,7 +57,7 @@ struct AccountTrendChart: View {
 /// `NetWorthChartScale.account` y range, and in paint order the hairline
 /// grid, the area (18% to 0 from the highest spot down), the main line
 /// (3pt) and the last spot's dot. Lines have round caps and are curved with
-/// fl_chart's cubic only when there are more than two snapshots.
+/// a bounded cubic only when there are more than two snapshots.
 ///
 /// Touch: see `ChartTouch` and PARITY_GAPS.md. The spot nearest in x shows
 /// fl_chart's default indicators and the tooltip above it, drawn once
@@ -62,7 +68,9 @@ struct AccountTrendPlot: View {
     let formatter: MoneyFormatter
 
     @State private var touchX: CGFloat?
-    @ScaledMetric(relativeTo: .caption) private var axisLabelHeight: CGFloat = 12
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .caption2) private var axisLabelHeight: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var axisLabelWidth: CGFloat = 46
     /// `maxContentWidth` 120, scaled with the text.
     @ScaledMetric(relativeTo: .body) private var tooltipContentWidth: CGFloat = 120
 
@@ -73,7 +81,7 @@ struct AccountTrendPlot: View {
         // Non-empty: the card shows its note instead of an empty chart.
         let scale = NetWorthChartScale.account(values)!
         // `SideTitleWidget(space: 8)` under the plot; grows with the text.
-        let titlesHeight = max(24, 8 + axisLabelHeight + 4)
+        let titlesHeight = textSize.isAccessibilitySize ? 0 : max(24, 8 + axisLabelHeight + 4)
 
         GeometryReader { proxy in
             let plot = CGSize(width: proxy.size.width, height: Self.plotHeight)
@@ -95,12 +103,22 @@ struct AccountTrendPlot: View {
                             .allowsHitTesting(false)
                         }
                     }
-                ForEach(NetWorthPresentation.accountAxisLabelIndices(count: history.count), id: \.self) { index in
-                    Text(NetWorthText.trendAxisLabel(history[index].recordedAt))
-                        .textStyle(.monoAxis)
-                        .foregroundStyle(BudgieColor.textTertiary)
-                        .fixedSize()
-                        .position(x: points[index].x, y: plot.height + 8 + axisLabelHeight / 2)
+                // The heading already gives the complete range. Omit
+                // redundant ticks at accessibility sizes. Otherwise keep
+                // the ends inside the plot and skip a crowded middle tick.
+                if !textSize.isAccessibilitySize {
+                    let half = min(plot.width, axisLabelWidth) / 2
+                    ForEach(NetWorthPresentation.accountAxisLabelIndices(count: history.count), id: \.self) { index in
+                        let x = min(max(points[index].x, half), plot.width - half)
+                        let endpoint = index == 0 || index == history.count - 1
+                        if endpoint || min(x, plot.width - x) >= 3 * half + 4 {
+                            Text(NetWorthText.trendAxisLabel(history[index].recordedAt))
+                                .textStyle(.monoAxis)
+                                .foregroundStyle(BudgieColor.textSecondary)
+                                .fixedSize()
+                                .position(x: x, y: plot.height + 8 + axisLabelHeight / 2)
+                        }
+                    }
                 }
             }
         }
@@ -178,6 +196,7 @@ struct AccountTrendPlot: View {
             Text(formatter.formatSigned(snapshot.amount))
                 .textStyle(.amount)
                 .foregroundStyle(BudgieColor.textPrimary)
+                .moneyLine()
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Metrics.spacingM)

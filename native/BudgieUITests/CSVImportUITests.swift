@@ -25,7 +25,7 @@ final class CSVImportUITests: XCTestCase {
         XCTAssertEqual(screen.transactionCount(), 3)
     }
 
-    /// The confirmation shows the counts only; Cancel imports nothing;
+    /// The confirmation shows counts and a redacted row issue. Cancel imports nothing.
     /// Import adds the two new rows with Flutter's success message.
     func testImportSkipsDuplicates() {
         screen.tapRow("settings.importCSV")
@@ -34,6 +34,9 @@ final class CSVImportUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 15))
         XCTAssertEqual(title.label, "Import 2 transactions?")
         XCTAssertEqual(app.element("csvimport.confirm.message").label, "2 duplicates will be skipped\n1 row could not be read")
+        let issues = app.element("csvimport.confirm.issues")
+        XCTAssertTrue(issues.label.contains("Row 6"))
+        XCTAssertFalse(issues.label.contains("not a date"))
         app.element("csvimport.confirm.cancel").tapSettled()
         XCTAssertTrue(waitUntil(5) { !title.exists })
         XCTAssertEqual(screen.transactionCount(), 3, "Cancel imports nothing")

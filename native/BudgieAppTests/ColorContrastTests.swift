@@ -57,6 +57,13 @@ final class ColorContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(value, target, "\(what): \(String(format: "%.2f", value)):1 < \(target):1")
     }
 
+    func testComparisonSeriesStandsOutOnItsTrack() {
+        for dark in [false, true] {
+            assertAtLeast(3, resolve(BudgieColor.comparison, dark: dark), resolve(BudgieColor.track, dark: dark),
+                          "\(dark ? "Midnight" : "Paper") previous year")
+        }
+    }
+
     /// Text tokens on the surfaces (page, card, chip) in both modes.
     func testTextTokensPassOnTheSurfaces() {
         for dark in [false, true] {

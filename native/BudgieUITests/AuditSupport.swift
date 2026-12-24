@@ -11,12 +11,6 @@ struct AuditExclusion {
     enum Match {
         /// `element.identifier == value`.
         case identifier(String)
-        /// `element.identifier` starts with the value.
-        case identifierPrefix(String)
-        /// `element.label == value`.
-        case label(String)
-        /// `element.label` starts with the value.
-        case labelPrefix(String)
         /// `element.label` matches the regular expression.
         case labelPattern(String)
         /// An element inside the system tab bar (UIKit's, not ours).
@@ -222,41 +216,19 @@ enum AuditExclusions {
                 + "sized from its measured content (and scrolls); even a plain SwiftUI .sheet with a .medium detent is reported. "
                 + "Checked at accessibility-XXXL in the screenshots."),
         AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(1 transaction|[0-9]+ transactions|[A-Z][a-z]+ [0-9]{4})$"),
-            screens: ["Spend drill-in"],
-            reason: "Chips inside a ViewThatFits: the same PillChip outside one passes (lab: two identical chips, one in a "
-                + "ViewThatFits flagged, one beside it not)."),
-        AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(Growth|6M|1Y|ALL|1M|3M)$"), screens: ["Worth"],
-            reason: "The growth title and range pills sit in a ViewThatFits (beside each other, or stacked); see the chip row above."),
-        AuditExclusion(
             types: [.hitRegion], match: .identifier("onboarding.dots"),
             reason: "The tour's page indicator (8pt dots): one adjustable element (swipe up or down), not a tap target; "
                 + "the pages change by swiping and by Continue (48pt)."),
-        AuditExclusion(
-            types: [.hitRegion, .textClipped], match: .identifier("flow.all.search"),
-            reason: "The text field's own element is 19pt tall, inside a 56pt field whose whole area focuses it."),
-        AuditExclusion(
-            types: [.textClipped], match: .labelPrefix("A11y Trip "), screens: ["Goals"],
-            reason: "FOLLOW-UP (cap the name at two lines, ring above): a goal name wrapped over three lines beside the progress ring at XXXL (frame 83x145); "
-                + "complete in the XXXL screenshot."),
         AuditExclusion(
             types: [.textClipped], match: .noElement, screens: ["Worth", "Settings"],
             reason: "FOLLOW-UP (find the element): the audit names no element; the XXXL screenshots of Worth and Settings show every label complete."),
         AuditExclusion(
             types: [.dynamicType], match: .labelPattern("^[0-9]{1,2}$"), screens: ["Date picker"],
             reason: "Day numbers of the system UIDatePicker."),
-        AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(Theme|Light|Dark|Auto)$"), screens: ["Settings"],
-            reason: "The theme row is capped at accessibility2 on purpose (dynamicTypeSize(...accessibility2)) so its pills stay on one line."),
         AuditExclusion(types: allTypes, match: .inKeyboard, reason: "The system software keyboard."),
         AuditExclusion(
             types: [.dynamicType], match: .inNavigationBar,
             reason: "Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap."),
-        AuditExclusion(
-            types: [.contrast], match: .label("Delete Transaction"), screens: ["Edit Transaction form"],
-            reason: "With the keypad up the edit form scrolls, and its last row sits under the scroll area's 44pt bottom fade that cues "
-                + "more below (FormScrollArea). It is audited at rest in \"Edit form scrolled to its end\"."),
     ]
 
     @MainActor
@@ -270,9 +242,6 @@ enum AuditExclusions {
             if let screens = exclusion.screens, !screens.contains(where: { screen.hasPrefix($0) }) { continue }
             switch exclusion.match {
             case .identifier(let value): if identifier == value { return exclusion }
-            case .identifierPrefix(let value): if identifier.hasPrefix(value) { return exclusion }
-            case .label(let value): if label == value { return exclusion }
-            case .labelPrefix(let value): if label.hasPrefix(value) { return exclusion }
             case .labelPattern(let pattern): if label.range(of: pattern, options: .regularExpression) != nil { return exclusion }
             case .inTabBar:
                 if let element, app.tabBars.firstMatch.exists, app.tabBars.firstMatch.frame.contains(element.frame) { return exclusion }

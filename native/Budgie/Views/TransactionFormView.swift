@@ -12,8 +12,8 @@ import SwiftUI
 ///
 /// `.prefill` is the voice entry's confirmation (Flutter's `prefill`): an
 /// add opened with what was said. Its date is kept exactly, time of day
-/// included, unless a day is picked; the rules run once on it as the form
-/// opens; there is no "Make this recurring", and the sheet cannot be swiped
+/// included, unless a day is picked. The first rule match uses the original
+/// amount. There is no "Make this recurring", and the sheet cannot be swiped
 /// away (Flutter's dialog has `barrierDismissible: false`).
 ///
 /// "Make this recurring" swaps this sheet's content for the recurring form
@@ -33,20 +33,25 @@ struct TransactionFormView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     @State private var type: TransactionType
     @State private var amountText = ""
     @State private var descriptionText = ""
-    @State private var category = ""
-    /// Tag ids in insertion order; an edit keeps ids whose tag is gone.
-    @State private var selectedTagIds: [String] = []
-    /// The ids the last rule suggestion put in `selectedTagIds` and the user
-    /// has not toggled since; a type switch drops them.
-    @State private var ruleTagIds: Set<String> = []
+    @State private var choices = EntryRuleSelection()
+    @State private var unavailableCategory: String?
+    private var resetNotice: String? {
+        guard let unavailableCategory else { return nil }
+        return "\(unavailableCategory) isn’t available for \(type == .income ? "income" : "expenses"). Using \(category)."
+    }
+    private var category: String { choices.category }
+    private var selectedTagIds: [String] { choices.tags }
     /// The picked day at midnight, or a voice draft's exact date; nil keeps
     /// now (add) or the stored date.
     @State private var pickedDate: DartDateTime?
     @State private var amountError: String?
+    @State private var focusRequest: FieldFocus?
     /// The category menu's lists. Rows are identified by index and names
     /// compared as UTF-16 (Dart), so canonically-equivalent spellings (NFC
     /// and NFD "Café") stay two rows with their own icons.
@@ -57,9 +62,14 @@ struct TransactionFormView: View {
     @State private var loaded = false
     @State private var saving = false
     @State private var confirmingDelete = false
+    @State private var confirmingDiscard = false
+    @State private var initialChoices: EntryRuleSelection?
     @State private var deleteConfirms = 0
     @State private var showingDatePicker = false
-    @State private var showingRecurring = false
+    @State private var recurringDraft: RecurringDraft?
+    // Both editors share this choice. A privacy cover must hide the
+    // schedule's contents without destroying its in-progress form state.
+    @State private var amountVisibility = EditorAmountVisibility()
 
     init(mode: Mode, initialCategory: String? = nil) {
         self.mode = mode
@@ -71,13 +81,12 @@ struct TransactionFormView: View {
             _type = State(initialValue: record.type)
             _amountText = State(initialValue: DartFixed.toStringAsFixed(record.amount, 2))
             _descriptionText = State(initialValue: record.description)
-            _category = State(initialValue: record.category)
-            _selectedTagIds = State(initialValue: record.tagIds)
+            _choices = State(initialValue: EntryRuleSelection(type: record.type, category: record.category, tags: record.tagIds, protect: true))
         case .prefill(let draft):
             _type = State(initialValue: draft.type)
             _amountText = State(initialValue: Self.prefillAmountText(draft.amount))
             _descriptionText = State(initialValue: draft.description)
-            _category = State(initialValue: draft.category)
+            _choices = State(initialValue: EntryRuleSelection(type: draft.type, category: draft.category))
             _pickedDate = State(initialValue: draft.date)
         }
     }
@@ -103,16 +112,31 @@ struct TransactionFormView: View {
 
     var body: some View {
         Group {
-            if showingRecurring {
-                RecurringFormView(template: nil, initialType: type)
+            if let recurringDraft {
+                RecurringFormView(template: nil, initialType: type, draft: recurringDraft)
                     .transition(.opacity)
             } else {
                 form
                     .budgieSheetChrome()
+                    .protectAmounts(
+                        model.moneyFormatter.hideBalances && (editing != nil || prefill != nil),
+                        sheet: true, reveal: amountVisibility, cancel: cancel
+                    )
                     .transition(.opacity)
             }
         }
-        .motion(Motion.easeOut(Motion.fast), value: showingRecurring)
+        .motion(Motion.easeOut(Motion.fast), value: recurringDraft != nil)
+        .interactiveDismissDisabled(saving || prefill != nil || isDirty || recurringDraft != nil)
+        .alert("Discard changes?", isPresented: $confirmingDiscard) {
+            Button("Keep editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { dismiss() }
+        } message: {
+            Text("Your changes to this entry haven’t been saved.")
+        }
+    }
+
+    private func cancel() {
+        if isDirty { confirmingDiscard = true } else { dismiss() }
     }
 
     // MARK: - Derived values
@@ -143,12 +167,36 @@ struct TransactionFormView: View {
 
     // MARK: - Form
 
+    private var selectionChanged: Bool {
+        guard let initialChoices else { return false }
+        return !DartString.equal(category, initialChoices.category)
+            || !selectedTagIds.elementsEqual(initialChoices.tags, by: DartString.equal)
+    }
+
+    private var isDirty: Bool {
+        switch mode {
+        case .add(let initialType):
+            guard amountText.isEmpty, DartString.trim(descriptionText).isEmpty,
+                  pickedDate == nil, selectedTagIds.isEmpty else { return true }
+            // Switching to an otherwise blank income or expense form can
+            // change its default category without creating a draft.
+            guard let initialChoices else { return false }
+            let original = type == initialType ? initialChoices.category : options[type]?.first?.name ?? ""
+            return !DartString.equal(category, original)
+        case .edit(let record):
+            return selectionChanged || type != record.type || amountText != DartFixed.toStringAsFixed(record.amount, 2)
+                || !DartString.equal(descriptionText, record.description) || resolvedDate() != record.date
+        case .prefill(let draft):
+            return selectionChanged || type != draft.type || amountText != Self.prefillAmountText(draft.amount)
+                || !DartString.equal(descriptionText, draft.description) || resolvedDate() != draft.date
+        }
+    }
+
+    private var scrollActions: Bool { textSize >= .xxLarge || verticalSize == .compact }
+
     private var form: some View {
-        // Flutter's Column(Flexible(scroll), footer): the footer sits below
-        // the scroll area (and above the keyboard) rather than over it.
-        // REDESIGN_PLAN 4.1: on an 874pt phone at the default text size
-        // every row fits above the decimal pad, so nothing scrolls; shorter
-        // phones and large text scroll, with a fade cueing more below.
+        // Keep the review and actions above the keyboard. On short screens
+        // and at large text sizes, let them scroll with the editable fields.
         VStack(spacing: 0) {
             FormScrollArea {
                 VStack(alignment: .leading, spacing: Metrics.spacingS) {
@@ -161,21 +209,32 @@ struct TransactionFormView: View {
                     BudgieField(
                         title: "Description", text: $descriptionText, prompt: "What was this for?", symbol: "text.alignleft",
                         style: .inline)
-                    CategoryMenuRow(rows: categoryRows, category: $category, identifier: "form.category")
+                    CategoryMenuRow(rows: categoryRows, category: manualCategory, identifier: "form.category")
+                    if editing == nil && prefill == nil { quickCategories }
+                    if let resetNotice {
+                        Text(resetNotice).textStyle(.caption).foregroundStyle(BudgieColor.textSecondary)
+                    }
+                    if let rule = choices.rule { suggestionRow(rule) }
                     DateTile(label: "Date", value: DartDateFormat.MMMddyyyy(resolvedDate())) { showingDatePicker = true }
                     if !model.tags.isEmpty {
                         tagsRow
                     }
                     if editing != nil {
-                        PillButton(title: "Delete Transaction", symbol: "trash", color: BudgieColor.danger) { confirmingDelete = true }
-                            .disabled(saving)
-                            .opacity(saving ? Metrics.opacityDisabled : 1)
-                            .padding(.top, Metrics.spacingS)
+                        PillButton(
+                            title: textSize.isAccessibilitySize ? "Delete" : "Delete Transaction",
+                            symbol: "trash", color: BudgieColor.danger
+                        ) { confirmingDelete = true }
+                        .accessibilityLabel("Delete Transaction")
+                        .disabled(saving)
+                        .opacity(saving ? Metrics.opacityDisabled : 1)
+                        .padding(.top, Metrics.spacingS)
                     }
+                    if scrollActions { footer }
                 }
             }
-            footer
+            if !scrollActions { footer }
         }
+        .validationFocus(focusRequest)
         .onAppear(perform: loadCategories)
         .onChange(of: type) { _, _ in typeChanged() }
         .onChange(of: amountText) { _, _ in
@@ -198,7 +257,30 @@ struct TransactionFormView: View {
             Text("Are you sure you want to delete this transaction?")
         }
         .sensoryFeedback(.impact(weight: .heavy), trigger: deleteConfirms)
-        .interactiveDismissDisabled(saving || prefill != nil)
+    }
+
+    /// The first three in the user's Settings order are reachable in one
+    /// tap. The full picker still handles archived categories and old data.
+    @ViewBuilder private var quickCategories: some View {
+        let favorites = Array((options[type] ?? []).prefix(3))
+        if !favorites.isEmpty {
+            FlowLayout(spacing: Metrics.spacingS) {
+                ForEach(favorites.indices, id: \.self) { index in
+                    let name = favorites[index].name
+                    let selected = DartString.equal(name, category)
+                    Button { manualCategory.wrappedValue = name } label: {
+                        TagChip(name: name, selected: selected, showsCheck: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Choose \(name)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("form.quick.\(index)")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Quick categories")
+            .accessibilityHint("Reorder categories in Settings to change these shortcuts")
+        }
     }
 
     // MARK: Tags
@@ -210,10 +292,9 @@ struct TransactionFormView: View {
             FlowLayout(spacing: Metrics.spacingS) {
                 // By position: foreign data can repeat a tag id.
                 ForEach(Array(model.tags.enumerated()), id: \.offset) { _, tag in
-                    let selected = selectedTagIds.contains(tag.id)
+                    let selected = selectedTagIds.contains { DartString.equal($0, tag.id) }
                     Button {
-                        if selected { selectedTagIds.removeAll { $0 == tag.id } } else { selectedTagIds.append(tag.id) }
-                        ruleTagIds.remove(tag.id)
+                        choices.toggle(tag.id)
                     } label: {
                         TagChip(name: tag.name, selected: selected)
                     }
@@ -231,19 +312,49 @@ struct TransactionFormView: View {
 
     private var footer: some View {
         FormFooter {
-            HStack(spacing: 12) {
-                FormButton(title: "Cancel", fill: nil) { dismiss() }
+            Button { showingDatePicker = true } label: {
+                let date = DartDateFormat.yMMMd(resolvedDate())
+                Label {
+                    if scrollActions {
+                        Text("\(category) · \(date)").fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        // An imported category can be arbitrarily long. The
+                        // complete name wraps in the editable row above.
+                        HStack(spacing: 4) {
+                            Text(category).lineLimit(2).truncationMode(.middle)
+                            Text("· \(date)").fixedSize()
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+                .textStyle(.captionStrong)
+                .foregroundStyle(BudgieColor.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(minHeight: 44)
+                .accessibilityLabel("\(category) · \(date)")
+            }
+            .accessibilityHint("Change date")
+            .accessibilityIdentifier("form.review")
+            .disabled(saving)
+            let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                FormButton(title: "Cancel", fill: nil, action: cancel)
                 FormButton(
-                    title: editing == nil ? "Add" : "Update",
-                    fill: type == .income ? BudgieColor.incomeFixed : BudgieColor.expenseFixed, loading: saving
+                    title: editing == nil ? (type == .income ? "Add income" : "Add expense") : "Update",
+                    fill: BudgieColor.accent, loading: saving
                 ) {
                     Task { await save() }
                 }
+                .accessibilityIdentifier(editing == nil ? "form.add" : "form.update")
             }
             .disabled(saving)
             if prefill == nil {
                 Button {
-                    showingRecurring = true
+                    recurringDraft = RecurringDraft(
+                        amount: amountText, description: descriptionText, category: category, date: resolvedDate(),
+                        original: editing, hasTags: !selectedTagIds.isEmpty,
+                        reveal: amountVisibility, back: { recurringDraft = nil })
                 } label: {
                     HStack(spacing: Metrics.spacingS) {
                         Image(systemName: "repeat")
@@ -275,57 +386,76 @@ struct TransactionFormView: View {
         guard !loaded else { return }
         options = Dictionary(uniqueKeysWithValues: TransactionType.allCases.map { ($0, model.categories(for: $0)) })
         if let own = ownCategory { recordInfo = model.categoryInfo(named: own.name, type: own.type) }
-        if ownCategory == nil, let initialCategory, let row = categoryRows.first(where: { DartString.equal($0.name, initialCategory) }) {
-            category = row.name
+        if ownCategory == nil {
+            let quick = initialCategory.flatMap { hasCategory($0) ? $0 : nil }
+            choices = EntryRuleSelection(type: type, category: quick ?? categoryRows.first?.name ?? "", protectCategory: quick != nil)
         }
-        if !hasCategory(category) { category = categoryRows.first?.name ?? "" }
-        // The rules run once on the draft (Flutter: `onChanged` does not fire
-        // for programmatic text), on its raw amount rather than the rounded
-        // text; the same gate as `applySuggestion`.
-        if let draft = prefill, let rule = model.gatedSuggestion(type: draft.type, description: draft.description, amount: draft.amount) {
-            category = (options[draft.type] ?? []).first { DartString.equal($0.name, rule.category) }?.name ?? rule.category
-            selectedTagIds = Self.distinctTagIds(rule.tagIds)
-            ruleTagIds = Set(selectedTagIds)
-        }
+        if let draft = prefill {
+            // Match the raw voice amount once, before any rounding in its field.
+            choices.suggest(model.gatedSuggestion(type: type, description: draft.description, amount: draft.amount))
+        } else { applySuggestion() }
+        initialChoices = choices
+        model.dismissReceipt()
         loaded = true
     }
 
-    /// The Expense/Income toggle (D5; Flutter's form has none). Back on the
-    /// record's own type an edit gets its stored category again; otherwise a
-    /// category the new type lacks becomes its first. Tags the last rule
-    /// applied go (the record's stored ids and manual picks stay), then the
-    /// new type's rules run on the current description and amount.
-    private func typeChanged() {
-        if let own = ownCategory, own.type == type {
-            category = own.name
-        } else if !hasCategory(category) {
-            category = categoryRows.first?.name ?? ""
-        }
-        let stored = editing?.tagIds ?? []
-        selectedTagIds.removeAll { ruleTagIds.contains($0) && !stored.contains($0) }
-        ruleTagIds = []
-        applySuggestion()
+    private var manualCategory: Binding<String> {
+        Binding(get: { category }, set: { choices.pick($0); unavailableCategory = nil })
     }
 
-    /// `applySuggestion` (transaction_form.dart:106-121): on every Amount or
-    /// Description edit, a matching rule whose category is in the current
-    /// list sets the category and replaces the selected tags.
+    private func suggestionRow(_ rule: CategorizationRuleRecord) -> some View {
+        let tagNames = Self.distinctTagIds(rule.tagIds).map { id in
+            model.tags.first { DartString.equal($0.id, id) }?.name ?? "Unavailable tag"
+        }
+        return RowOrColumn(spreads: true) {
+            VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
+                Text("Suggested by \(rule.merchantPattern) · \(rule.category)")
+                if !tagNames.isEmpty || !selectedTagIds.isEmpty {
+                    Text(tagNames.isEmpty ? "No tags" : "Tags · \(tagNames.joined(separator: ", "))")
+                }
+            }
+            .textStyle(.caption).foregroundStyle(BudgieColor.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Metrics.spacingM) {
+                if choices.canApply {
+                    Button("Apply rule") { choices.apply(); unavailableCategory = nil }
+                        .buttonStyle(InlineActionStyle())
+                        .accessibilityIdentifier("form.rule.apply")
+                }
+                if choices.canUndo {
+                    Button("Undo") { choices.undo() }
+                        .accessibilityLabel("Undo suggestion")
+                        .buttonStyle(InlineActionStyle())
+                        .accessibilityIdentifier("form.rule.undo")
+                }
+            }
+            .textStyle(.captionStrong).foregroundStyle(BudgieColor.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func typeChanged() {
+        let old = category
+        let fallback = ownCategory.flatMap { $0.type == type ? $0.name : nil } ?? categoryRows.first?.name ?? ""
+        let available = hasCategory(old)
+        choices.changeType(to: type, fallback: fallback, keepCategory: available)
+        applySuggestion()
+        unavailableCategory = available ? nil : old
+        if let resetNotice { AccessibilityNotification.Announcement(resetNotice).post() }
+    }
+
     private func applySuggestion() {
-        guard
-            let rule = model.suggestion(
-                type: type, description: descriptionText,
-                amountText: RecurringForm.normalizedAmount(amountText, locale: .current)),
-            let name = (options[type] ?? []).first(where: { DartString.equal($0.name, rule.category) })?.name
-        else { return }
-        category = name
-        selectedTagIds = Self.distinctTagIds(rule.tagIds)
-        ruleTagIds = Set(selectedTagIds)
+        let rule = model.suggestion(
+            type: type, description: descriptionText, amountText: RecurringForm.normalizedAmount(amountText, locale: .current))
+        choices.suggest(rule.flatMap { match in
+            (options[type] ?? []).contains { DartString.equal($0.name, match.category) } ? match : nil
+        })
     }
 
     /// The rule's tag ids in order, each once (Flutter puts them in a Set).
     nonisolated static func distinctTagIds(_ ids: [String]) -> [String] {
-        var seen = Set<String>()
-        return ids.filter { seen.insert($0).inserted }
+        var seen = Set<[UInt16]>()
+        return ids.filter { seen.insert(Array($0.utf16)).inserted }
     }
 
     /// The prefilled Amount text (transaction_form.dart:68-70): two
@@ -342,6 +472,7 @@ struct TransactionFormView: View {
         switch Self.validateAmount(amountText) {
         case .failure(let error):
             amountError = error.message
+            focusRequest = FieldFocus("Amount")
             AccessibilityNotification.Announcement(error.message).post()
             return
         case .success(let value):
@@ -352,6 +483,7 @@ struct TransactionFormView: View {
         let date = resolvedDate()
         saving = true
         let saved: Bool
+        var addedID: String?
         if let record = editing {
             // An untouched amount field keeps the stored value exactly (the
             // prefill is rounded to cents).
@@ -371,7 +503,7 @@ struct TransactionFormView: View {
         } else {
             saved = await model.addTransaction(
                 type: type, description: description, amount: parsed, category: category, date: date,
-                tagIds: selectedTagIds)
+                tagIds: selectedTagIds) { addedID = $0 }
         }
         dismiss()
         if !saved {
@@ -380,6 +512,8 @@ struct TransactionFormView: View {
             date.year != model.selectedMonth.year || date.month != model.selectedMonth.month
         {
             model.showToast(.addedTo(month: date, now: model.now))
+        } else if let addedID {
+            model.showToast(.added(id: addedID, description: description, hidden: model.moneyFormatter.hideBalances))
         }
     }
 
@@ -437,41 +571,25 @@ struct TransactionFormView: View {
 
 // MARK: - Pieces
 
-/// The add forms' scroll area (REDESIGN_PLAN 4.1): content padded 8 / 20
-/// / 16 under the sheet's grab handle; it scrolls only when the content is
-/// taller than the space (`basedOnSize`), and then a 44pt fade from the
-/// sheet's card colour at the bottom cues that more is below (gone once
-/// the end is in view).
+/// Use the system indicator to cue scrolling. Tinting the bottom of the
+/// viewport obscures text and controls directly above the sticky footer.
 struct FormScrollArea<Content: View>: View {
     @ViewBuilder var content: () -> Content
-
-    /// The content's bottom edge in the scroll area's own space.
-    @State private var contentBottom: CGFloat = 0
-    @State private var height: CGFloat = 0
-
-    private static var space: String { "formScrollArea" }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             content()
-                .padding(EdgeInsets(top: Metrics.spacingS, leading: Metrics.pageHorizontal, bottom: Metrics.spacingM, trailing: Metrics.pageHorizontal))
-                .background(
-                    GeometryReader { proxy in
-                        let bottom = proxy.frame(in: .named(Self.space)).maxY
-                        Color.clear.onChange(of: bottom, initial: true) { _, value in contentBottom = value }
-                    })
+                .padding(.horizontal, Metrics.pageHorizontal)
+                .padding(.top, Metrics.spacingS)
+                .padding(.bottom, Metrics.spacingM)
         }
-        .coordinateSpace(.named(Self.space))
+        .clipped()
         .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .onGeometryChangeCompat { height = $0.height }
-        .overlay(alignment: .bottom) {
-            LinearGradient(colors: [BudgieColor.card.opacity(0), BudgieColor.card], startPoint: .top, endPoint: .bottom)
-                .frame(height: 44)
-                .opacity(contentBottom > height + 1 ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        // Make room for the next fields as soon as the user scrolls.
+        // Otherwise the focused amount can sit under the sheet handle.
+        .scrollDismissesKeyboard(.immediately)
+        .scrollIndicatorsFlash(onAppear: !reduceMotion)
     }
 }
 
@@ -483,6 +601,7 @@ struct FormTitleRow: View {
     /// nil hides the pills (the recurring form when editing).
     var type: Binding<TransactionType>?
     var titleIdentifier: String? = nil
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private static let titleText = TextSpec(face: .gabaritoExtraBold, size: 22, tracking: -0.44, relativeTo: .title2)
 
@@ -509,7 +628,8 @@ struct FormTitleRow: View {
                 selection: Binding(get: { type.wrappedValue == .income ? 1 : 0 }, set: { type.wrappedValue = $0 == 1 ? .income : .expense }),
                 fillWidth: true
             )
-            .frame(width: 176, height: 32)
+            .frame(width: textSize < .xxLarge ? 176 : nil)
+            .frame(minHeight: 32)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Transaction type")
         }
@@ -545,7 +665,8 @@ struct CategoryMenuRow: View {
                     Text(category)
                         .textStyle(.rowTitle)
                         .foregroundStyle(BudgieColor.textPrimary)
-                        .singleLine()
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -569,10 +690,97 @@ struct CategoryMenuRow: View {
     }
 }
 
+/// Keep source values separate from the current match. A disappearing
+/// match restores the original choices. A manual edit protects just its
+/// field, including an explicitly emptied set of tags.
+struct EntryRuleSelection {
+    private var type: TransactionType
+    private var baseline: String
+    private var manual: [TransactionType: String] = [:]
+    private var chosenTags: [String]?
+    private var useSuggestedCategory = false
+    private var useSuggestedTags = false
+    private(set) var rule: CategorizationRuleRecord?
+
+    init(type: TransactionType = .expense, category: String = "", tags: [String] = [], protect: Bool = false, protectCategory: Bool = false) {
+        self.type = type
+        baseline = category
+        if protect || protectCategory { manual[type] = category }
+        if protect { chosenTags = tags }
+    }
+
+    var category: String {
+        if let rule, useSuggestedCategory || manual[type] == nil { return rule.category }
+        return manual[type] ?? baseline
+    }
+
+    var tags: [String] {
+        if let rule, useSuggestedTags || chosenTags == nil { return TransactionFormView.distinctTagIds(rule.tagIds) }
+        return chosenTags ?? []
+    }
+
+    var canApply: Bool {
+        guard let rule else { return false }
+        return !DartString.equal(category, rule.category)
+            || !tags.elementsEqual(TransactionFormView.distinctTagIds(rule.tagIds), by: DartString.equal)
+    }
+
+    var canUndo: Bool {
+        !DartString.equal(category, manual[type] ?? baseline) || !tags.elementsEqual(chosenTags ?? [], by: DartString.equal)
+    }
+
+    mutating func suggest(_ match: CategorizationRuleRecord?) {
+        let previous = rule
+        rule = match
+        if let previous, let match, DartString.equal(previous.id, match.id) { return }
+        useSuggestedCategory = false
+        useSuggestedTags = false
+    }
+
+    mutating func pick(_ name: String) {
+        manual[type] = name
+        useSuggestedCategory = false
+    }
+
+    mutating func toggle(_ id: String) {
+        var selection = tags
+        if selection.contains(where: { DartString.equal($0, id) }) {
+            selection.removeAll { DartString.equal($0, id) }
+        } else {
+            selection.append(id)
+        }
+        chosenTags = selection
+        useSuggestedTags = false
+    }
+
+    mutating func apply() {
+        useSuggestedCategory = true
+        useSuggestedTags = true
+    }
+
+    mutating func undo() {
+        manual[type] = manual[type] ?? baseline
+        chosenTags = chosenTags ?? []
+        useSuggestedCategory = false
+        useSuggestedTags = false
+    }
+
+    mutating func changeType(to newType: TransactionType, fallback: String, keepCategory: Bool) {
+        // Only the displayed category was checked against the new type.
+        // A rule may currently cover a correction valid in the old type only.
+        let visible = category
+        let manualIsVisible = manual[type] != nil && !useSuggestedCategory
+        let accepted = useSuggestedCategory
+        suggest(nil)
+        type = newType
+        baseline = keepCategory && accepted ? visible : fallback
+        if keepCategory, manualIsVisible, manual[type] == nil { manual[type] = visible }
+    }
+}
+
 /// A tag chip in the form's Tags row: 34pt capsule; selected is accent at
 /// 13% with the name in accent 13 Bold, unselected a 1pt card border with
-/// the name in secondary 13 SemiBold. One line, truncated when wider than
-/// the row (Flutter's chip label: maxLines 1).
+/// the name in secondary 13 SemiBold. Long names wrap on their own row.
 struct TagChip: View {
     let name: String
     let selected: Bool
@@ -582,9 +790,10 @@ struct TagChip: View {
     var body: some View {
         label
             .padding(.horizontal, 14)
+            .padding(.vertical, 4)
             .frame(minHeight: 34)
-            .background(selected ? BudgieColor.accent.opacity(0.13) : Color.clear, in: Capsule())
-            .overlay { if !selected { Capsule().strokeBorder(BudgieColor.cardBorder, lineWidth: Metrics.borderThin) } }
+            .background(selected ? BudgieColor.accent.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 17))
+            .overlay { if !selected { RoundedRectangle(cornerRadius: 17).strokeBorder(BudgieColor.cardBorder, lineWidth: Metrics.borderThin) } }
             // The chip draws 34pt tall; the tap area is 44.
             .tapArea(vertical: 5)
     }
@@ -598,7 +807,8 @@ struct TagChip: View {
             }
             Text(name)
                 .textStyle(selected ? .footnoteBold : .footnoteSemiBold)
-                .singleLine()
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(selected ? BudgieColor.accent : BudgieColor.textSecondary)
     }
@@ -638,13 +848,13 @@ struct FormButton: View {
         HapticButton(action: action) {
             HStack(spacing: Metrics.spacingS) {
                 if loading {
-                    // White on `expenseFixed` / `incomeFixed` (their token pairs).
-                    ProgressView().tint(.white).accessibilityHidden(true)
+                    ProgressView().tint(BudgieColor.onAccent).accessibilityHidden(true)
                 }
                 Text(title).textStyle(Self.label).multilineTextAlignment(.center)
             }
-            .foregroundStyle(fill == nil ? BudgieColor.textPrimary : .white)
+            .foregroundStyle(fill == nil ? BudgieColor.textPrimary : BudgieColor.onAccent)
             .padding(.horizontal, 12)
+            .padding(.vertical, Metrics.spacingS)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 50)
             .background { if let fill { Capsule().fill(fill) } }
@@ -658,8 +868,7 @@ struct FormButton: View {
 
 /// Wrapping rows of chips (Flutter `Wrap`), leading-aligned (also the Add
 /// money dialog's quick amounts). A chip wider than the row gets the row's
-/// width, so a long tag pill truncates inside the card (Flutter's `Wrap`
-/// constrains a chip to its width) instead of running past it.
+/// width so a long tag name can wrap inside the card.
 struct FlowLayout: Layout {
     var spacing: CGFloat
 

@@ -46,11 +46,7 @@ final class HomeUITests: XCTestCase {
         XCTAssertTrue(element.exists && element.isHittable, "\(element) is on screen", file: file, line: line)
     }
 
-    /// Saves the limit with the hardware Return key. After XCTest types, its
-    /// virtual hardware keyboard leaves the limit sheet sitting behind the
-    /// software keyboard (Save is not hittable, although by hand the sheet
-    /// rides up above the keyboard), and the field's `onSubmit` is the other
-    /// way to save.
+    /// Also cover submitting with a hardware keyboard while editing.
     private func submitLimit(_ field: XCUIElement) {
         field.typeText("\n")
     }
@@ -66,6 +62,7 @@ final class HomeUITests: XCTestCase {
         let remove = app.buttons["budgets.limit.remove"]
         if remove.waitForExistence(timeout: 10) {
             remove.tapSettled()
+            app.alerts.buttons["Remove limit"].tapSettled()
             _ = budgetRow.waitForNonExistence(timeout: 10)
         }
     }
@@ -112,8 +109,13 @@ final class HomeUITests: XCTestCase {
         XCTAssertFalse(app.buttons["budgets.limit.remove"].exists, "a new limit has nothing to remove")
         XCTAssertFalse(app.buttons["budgets.limit.save"].isEnabled, "Save waits for an amount")
         field.enterText("75")
-        XCTAssertTrue(app.buttons["budgets.limit.save"].isEnabled)
-        submitLimit(field)
+        let save = app.buttons["budgets.limit.save"]
+        XCTAssertTrue(save.isEnabled)
+        let done = app.buttons["field.done"].firstMatch
+        done.tapSettled()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done ends editing and keeps the limit")
+        XCTAssertTrue(save.isHittable)
+        save.tapSettled()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "the sheet closed after Save")
         XCTAssertTrue(budgetRow.waitForExistence(timeout: 10), "the budget row")
         XCTAssertTrue(budgetRow.label.hasPrefix("Entertainment, "), budgetRow.label)
@@ -134,13 +136,17 @@ final class HomeUITests: XCTestCase {
         field.typeSettled("120")
         submitLimit(field)
         XCTAssertTrue(field.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(budgetRow.waitUntil("label CONTAINS %@", [" of $120, "]), "edited limit: \(budgetRow.label)")
+        XCTAssertTrue(budgetRow.waitUntil("label CONTAINS %@", [" of $120.00, "]), "edited limit: \(budgetRow.label)")
 
         // Remove: the row opens the sheet; Remove takes the row away.
         reveal(budgetRow)
         budgetRow.tapSettled()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         app.buttons["budgets.limit.remove"].tapSettled()
+        app.alerts.buttons["Cancel"].tapSettled()
+        XCTAssertTrue(field.exists)
+        app.buttons["budgets.limit.remove"].tapSettled()
+        app.alerts.buttons["Remove limit"].tapSettled()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10))
         XCTAssertTrue(budgetRow.waitForNonExistence(timeout: 10), "the budget row is gone")
         XCTAssertTrue(app.buttons["home.budgets.add"].waitForExistence(timeout: 5))
@@ -151,6 +157,9 @@ final class HomeUITests: XCTestCase {
     func testSafeToSpendSheetOpensAndCloses() throws {
         app.showDollarAmounts()
         app.goToHomeRoot()
+        let description = "\(suffix) cutoff"
+        app.addTransaction(amount: "42.50", description: description)
+        cleanUp = { self.app.deleteTransactions(containing: self.suffix) }
         let card = app.buttons["home.safeToSpend"]
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         XCTAssertTrue(card.label.hasPrefix("Safe to spend") || card.label.hasPrefix("Projected shortfall"), card.label)
@@ -163,8 +172,23 @@ final class HomeUITests: XCTestCase {
             XCTAssertTrue(app.labelled(containing: "\(row), ").exists, row)
         }
         XCTAssertTrue(income.label.contains("$"), income.label)
+        // The formatter uses a narrow no-break space. VoiceOver can normalize it.
+        let cutoff = app.element("safe.cutoff").label
+        XCTAssertTrue(cutoff.split(whereSeparator: \.isWhitespace).joined(separator: " ").hasSuffix("12:00 AM"), cutoff)
+        app.buttons["safe.excluded"].tapSettled()
+        let excluded = app.buttons.matching(identifier: "safe.excluded.row")
+            .matching(NSPredicate(format: "label == %@", description)).firstMatch
+        XCTAssertTrue(excluded.waitForExistence(timeout: 5))
+        XCTAssertTrue((excluded.value as? String)?.contains("-$42.50") == true)
+        excluded.tapSettled()
+        XCTAssertTrue(app.staticTexts["Edit Expense"].waitForExistence(timeout: 5))
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(excluded.waitForExistence(timeout: 5))
+        app.buttons["Done"].tapSettled()
+        XCTAssertTrue(app.navigationBars["Excluded entries"].waitForNonExistence(timeout: 5))
 
-        // No close button: drag the sheet down by one of its rows.
+        // The visible close button and swipe dismissal are both available.
+        XCTAssertTrue(app.buttons["safe.close"].isHittable)
         income.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         XCTAssertTrue(income.waitForNonExistence(timeout: 10), "the sheet closed")
@@ -241,13 +265,118 @@ final class HomeUITests: XCTestCase {
         let amount = app.textFields["Amount"]
         amount.enterText("4.56")
         app.textFields["Description"].enterText(description)
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(amount.waitForNonExistence(timeout: 10))
 
-        let row = app.labelled(containing: description)
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", description)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the new row on Home")
         XCTAssertTrue((row.value as? String ?? "").contains("Health"), "\(String(describing: row.value))")
         XCTAssertTrue((row.value as? String ?? "").contains("$4.56"), "\(String(describing: row.value))")
+    }
+
+    /// The shortcuts sit next to the category menu so the decimal
+    /// keyboard and the pinned actions leave them reachable.
+    func testQuickCategoriesWhileEnteringAnAmount() throws {
+        app.buttons["Add transaction"].tapSettled()
+        let amount = app.textFields["Amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["field.done"].firstMatch.waitForExistence(timeout: 5))
+        let first = app.buttons["form.quick.0"]
+        let second = app.buttons["form.quick.1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(second.isHittable)
+        let expected = String(second.label.dropFirst("Choose ".count))
+        let review = app.buttons["form.review"]
+        XCTAssertLessThanOrEqual(second.frame.maxY, review.frame.minY)
+        second.tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue(expected))
+        XCTAssertTrue(second.isSelected)
+        XCTAssertTrue(review.label.hasPrefix("\(expected) · "))
+        first.tapSettled()
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(amount.waitForNonExistence(timeout: 5))
+    }
+
+    /// Exercise the receipt while its entry is still current. Starting
+    /// a schedule from the editor must not post the original a second time.
+    func testReceiptReopensAndScheduleBackKeepsTheOriginal() throws {
+        let description = "\(suffix) gym"
+        cleanUp = { self.app.deleteTransactions(containing: self.suffix) }
+        app.showDollarAmounts()
+        app.addTransaction(amount: "39.95", description: description, category: "Health")
+        let view = app.buttons["toast.view"]
+        XCTAssertTrue(view.waitForExistence(timeout: 3))
+        view.tap()
+        let editor = app.staticTexts["Edit Expense"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["Description"].value as? String, description)
+        XCTAssertEqual(app.formCategory.value as? String, "Health")
+        let review = app.buttons["form.review"]
+        XCTAssertTrue(review.label.hasPrefix("Health · "), review.label)
+        review.tapSettled()
+        let picker = app.buttons["datePicker.cancel"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        app.buttons["Make this recurring"].tapSettled()
+        let impact = app.element("recurring.form.impact")
+        XCTAssertTrue(impact.waitForExistence(timeout: 10))
+        XCTAssertTrue(impact.label.contains("None due now"), impact.label)
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
+        XCTAssertEqual(app.element("recurring.form.category").value as? String, "Health")
+        app.buttons["Back"].firstMatch.tapSettled()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
+        XCTAssertEqual(app.textFields["Description"].value as? String, description)
+        XCTAssertEqual(app.formCategory.value as? String, "Health")
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
+        let matches = app.buttons.matching(NSPredicate(format: "label == %@", description))
+        XCTAssertEqual(matches.count, 1)
+        let hero = app.element("home.cashFlow")
+        let income = app.buttons["home.income"]
+        XCTAssertTrue(hero.exists && income.exists)
+        XCTAssertLessThanOrEqual(hero.frame.maxY, income.frame.minY + 1,
+                                 "A clipped digit reel must not cover the next VoiceOver target")
+    }
+
+    /// An app-only launch argument keeps the device's preferred size intact.
+    func testLargestTextEntryValidationAndDiscard() throws {
+        app.terminate()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        defer { app.launchArguments = [] }
+        app.budgie()
+        app.buttons["Add transaction"].tapSettled()
+        let amount = app.textFields["Amount"]
+        let done = app.buttons["field.done"].firstMatch
+        XCTAssertTrue(amount.waitForExistence(timeout: 10))
+        done.tapSettled()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        let income = app.buttons["Income"].firstMatch
+        if !income.isHittable { app.swipeDown() }
+        income.tapSettled()
+        XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 5))
+        let add = app.buttons["form.add"]
+        reveal(add)
+        add.tapSettled()
+        let error = app.staticTexts["Amount is required"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "Validation focuses the amount")
+        XCTAssertTrue(amount.isHittable, "Validation scrolls to the invalid field")
+        amount.typeSettled("42")
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        done.tapSettled()
+        let cancel = app.buttons["Cancel"].firstMatch
+        reveal(cancel)
+        cancel.tapSettled()
+        app.alerts.buttons["Keep editing"].tapSettled()
+        XCTAssertEqual(amount.value as? String, "42")
+        cancel.tapSettled()
+        app.alerts.buttons["Discard"].tapSettled()
+        XCTAssertTrue(amount.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Add transaction"].isHittable)
     }
 
     /// SEE ALL: the month strip lists the months with rows, tapping a chip
@@ -276,8 +405,9 @@ final class HomeUITests: XCTestCase {
         let oldRow = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", old)).firstMatch
         XCTAssertTrue(nowRow.waitForExistence(timeout: 5))
         XCTAssertFalse(oldRow.exists, "last month's row is not in this month's list")
-        let summary = app.labelled(containing: "Net cash flow ")
-        XCTAssertTrue(summary.label.hasPrefix("Income "), summary.label)
+        let summary = app.element("ledger.net")
+        XCTAssertTrue(summary.label.hasPrefix("Net "), summary.label)
+        XCTAssertTrue(app.textFields["flow.all.search"].exists)
 
         previous.tapSettled()
         XCTAssertTrue(previous.waitUntil("isSelected == true"), "last month selected")

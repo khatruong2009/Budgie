@@ -38,7 +38,7 @@ final class VoiceEntryModelTests: XCTestCase {
     }
 
     private func stopped(_ model: VoiceEntryModel) async {
-        model.stop()
+        model.send()
         await model.settle()
     }
 
@@ -57,7 +57,7 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(model.recordingStarts, 1)
         XCTAssertEqual(model.countdownText, "0:30")
 
-        model.stop()
+        model.send()
         XCTAssertEqual(model.stage, .processing)
         XCTAssertFalse(model.isPulsing)
         XCTAssertEqual(model.stops, 1)
@@ -69,7 +69,7 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(model.errors, 0)
         XCTAssertEqual(recorder.stopCount, 1, "the recorder is stopped before transcribing")
 
-        model.stop()
+        model.send()
         await model.settle()
         XCTAssertEqual(delivered.count, 1, "a second stop does nothing")
     }
@@ -86,7 +86,12 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(model.stage, .recording)
         model.tick()
         XCTAssertEqual(model.countdownText, "0:00")
-        XCTAssertEqual(model.stage, .processing, "at the cap it stops and goes on")
+        XCTAssertEqual(model.stage, .held)
+        await model.settle()
+        XCTAssertTrue(fake.transcribedFiles.isEmpty)
+        XCTAssertTrue(delivered.isEmpty)
+        model.send()
+        model.send()
         await model.settle()
         XCTAssertEqual(delivered.count, 1)
     }
@@ -102,12 +107,16 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(model.countdownText, "0:59")
     }
 
-    func testBackgroundingWhileRecordingStopsAndGoesOn() async {
+    func testBackgroundStopsCaptureAndDiscardDeletesWithoutSending() async {
         let model = await recording()
         model.appDidEnterBackground()
-        XCTAssertEqual(model.stage, .processing)
+        XCTAssertEqual(model.stage, .held)
+        model.cancel()
+        model.send()
         await model.settle()
-        XCTAssertEqual(delivered.count, 1)
+        XCTAssertTrue(fake.transcribedFiles.isEmpty)
+        XCTAssertTrue(delivered.isEmpty)
+        XCTAssertEqual(recorder.discardCount, 1)
     }
 
     func testBackgroundingOutsideRecordingDoesNothing() async {
@@ -120,13 +129,15 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(model.stops, 1)
     }
 
-    func testAudioInterruptionWhileRecordingStopsAndGoesOn() async {
+    func testInterruptionNeedsExplicitSend() async {
         let model = await recording()
-        XCTAssertNotNil(recorder.onInterruption, "the model listens for the recorder's interruption")
+        XCTAssertNotNil(recorder.onInterruption)
         recorder.onInterruption?()
-        XCTAssertEqual(model.stage, .processing)
+        XCTAssertEqual(model.stage, .held)
         XCTAssertEqual(model.stops, 1)
         await model.settle()
+        XCTAssertTrue(fake.transcribedFiles.isEmpty)
+        await stopped(model)
         XCTAssertEqual(delivered.count, 1)
     }
 
@@ -207,14 +218,22 @@ final class VoiceEntryModelTests: XCTestCase {
         }
     }
 
-    func testStopBeforeAnyRecordingExistsIsNoSpeech() async {
+    func testOpeningOrBackgroundingWhileStartPendingNeverSends() async {
         let model = makeModel()
-        model.begin()
-        model.stop()
+        XCTAssertEqual(model.stage, .ready)
+        model.send()
         await model.settle()
-        assertError(model, .noSpeech, "Didn't catch anything — try again")
+        XCTAssertEqual(recorder.startCount, 0)
+        model.begin()
+        model.appDidEnterBackground()
+        await model.settle()
+        XCTAssertEqual(model.stage, .ready)
+        XCTAssertFalse(model.isPulsing)
         XCTAssertTrue(fake.transcribedFiles.isEmpty)
-        XCTAssertEqual(recorder.stopCount, 2, "the recorder that started late is stopped, not left running")
+        model.begin()
+        await model.settle()
+        XCTAssertTrue(model.isPulsing)
+        model.cancel()
     }
 
     // MARK: Try again
@@ -267,7 +286,7 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(recorder.startCount, 1, "no re-record")
         XCTAssertEqual(fake.transcribedFiles.count, 2)
         XCTAssertEqual(fake.transcribedFiles[0], fake.transcribedFiles[1])
-        XCTAssertEqual(recorder.discardCount, 0, "the file is kept for the retry")
+        XCTAssertEqual(recorder.discardCount, 1, "the file is discarded after the successful retry")
         XCTAssertEqual(fake.draftedTranscripts, ["groceries forty"])
         XCTAssertEqual(delivered.count, 1)
     }
@@ -303,7 +322,7 @@ final class VoiceEntryModelTests: XCTestCase {
     func testCancellingWhileTranscribingShowsNothingAndDeliversNothing() async {
         fake.gate.hold()
         let model = await recording()
-        model.stop()
+        model.send()
         await waitUntil { fake.gate.waiterCount == 1 }
         XCTAssertEqual(fake.transcribedFiles.count, 1, "the request is in flight")
 
@@ -322,7 +341,7 @@ final class VoiceEntryModelTests: XCTestCase {
     func testCancellingWhileParsingNeverDeliversTheDraft() async {
         let model = await recording()
         fake.gate.hold()
-        model.stop()
+        model.send()
         await waitUntil { fake.gate.waiterCount == 1 }
         // The transcription is held at the gate; let it finish, then parsing waits there too.
         fake.gate.releaseOne()
@@ -352,7 +371,7 @@ final class VoiceEntryModelTests: XCTestCase {
         fake.gate.hold()
         fake.transcripts = [.failure(.failed)]
         let model = await recording()
-        model.stop()
+        model.send()
         await waitUntil { fake.gate.waiterCount == 1 }
         model.cancel()
         fake.gate.releaseOne()

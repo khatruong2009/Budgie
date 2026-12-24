@@ -94,18 +94,16 @@ struct TagsRulesView: View {
         }
     }
 
-    /// The rule row's subtitle. It starts with Flutter's exact string: the
-    /// raw match type name, the category, and " · n tags" when it has any
-    /// (never singular): "contains · Groceries · 1 tags", which is all of
-    /// it for a rule Flutter's dialog could make (one type, no bounds,
-    /// enabled). Swift-only parts follow, each after " · ": "any type" (no
+    /// The rule subtitle starts with the match type, category and optional
+    /// tag count. Swift-only parts follow, separated by " · ": "any type" (no
     /// type), the bounds ("at least $5.00", "up to $20.00", "$5.00 to
     /// $20.00", "exactly $5.00"; money format, so Hide balances masks
     /// them), and "off" when disabled:
     /// "contains · Gift · any type · up to $20.00 · off".
     static func ruleSubtitle(_ rule: CategorizationRuleRecord, formatter: MoneyFormatter) -> String {
         let separator = " \u{00B7} "
-        let tags = rule.tagIds.isEmpty ? "" : "\(separator)\(rule.tagIds.count) tags"
+        let count = rule.tagIds.count
+        let tags = count == 0 ? "" : "\(separator)\(count) \(count == 1 ? "tag" : "tags")"
         var parts = ["\(rule.matchType.rawValue)\(separator)\(rule.category)\(tags)"]
         if rule.transactionType == nil { parts.append("any type") }
         switch (rule.minimumAmount, rule.maximumAmount) {

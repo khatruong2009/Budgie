@@ -8,8 +8,9 @@ import XCTest
 ///
 /// Regression group: sim A (BudgieAppTests + Recurring, Onboarding, MVPFlow,
 /// Tabs, Insights, Voice, AppLock + this class). It sorts after
-/// InsightsUITests, and writes no financial data: only the theme, the
-/// number format and Hide balances, which every test puts back (Hide
+/// InsightsUITests. On an empty store it adds and cleans up a single test
+/// expense for the formatting checks. It puts the theme, number format
+/// and Hide balances back (Hide
 /// balances off and US dollars are the baseline the money checks of the
 /// later classes expect, so those are normalised, not restored to whatever
 /// MVPFlowUITests left).
@@ -20,6 +21,7 @@ final class SettingsUITests: XCTestCase {
     private var restoreTheme: String?
     private var restoreNumberFormat: String?
     private var unmaskOnTearDown = false
+    private var example: String?
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -44,10 +46,24 @@ final class SettingsUITests: XCTestCase {
                 _ = hide.waitForValue("0")
             }
         }
+        if let example {
+            app.terminate()
+            app.budgie()
+            app.deleteTransactions(containing: example)
+        }
         try await super.tearDown()
     }
 
     // MARK: - Helpers
+
+    private func prepareDashboard() {
+        app.showDollarAmounts()
+        if app.element("home.welcome").exists {
+            let entry = "Format sample \(UUID().uuidString.prefix(8))"
+            example = entry
+            app.addTransaction(amount: "18.75", description: entry)
+        }
+    }
 
     private func pickTheme(_ name: String) {
         let pill = app.buttons[name].firstMatch
@@ -99,7 +115,7 @@ final class SettingsUITests: XCTestCase {
     /// Number format: pick German, see the row's value and Home's amounts
     /// follow (the currency symbol moves behind the number), then back.
     func testNumberFormatSheetChangesHowAmountsAreWritten() throws {
-        app.showDollarAmounts()
+        prepareDashboard()
         app.openSettings()
         let row = app.buttons["settings.numberFormat"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -108,10 +124,9 @@ final class SettingsUITests: XCTestCase {
 
         chooseNumberFormat("German (Germany)")
 
-        // Home's cash-flow legend reads "Spent, 920,00 $, ..." whatever the
-        // amounts: the symbol follows the number after a no-break space.
+        // The estimate uses the selected format, including non-breaking space.
         app.goToHomeRoot()
-        let gauge = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Spent,'")).firstMatch
+        let gauge = app.element("home.safeToSpend")
         XCTAssertTrue(gauge.waitForExistence(timeout: 5))
         XCTAssertTrue(gauge.label.contains("\u{00A0}$"), "German amounts put $ after the number: \(gauge.label)")
 
@@ -128,15 +143,36 @@ final class SettingsUITests: XCTestCase {
         restoreNumberFormat = nil
     }
 
+    func testImportGuidanceDoesNotNeedFileAccess() throws {
+        app.openSettings()
+        let sample = app.buttons["settings.csvSample"]
+        XCTAssertTrue(scrollTo(sample))
+        sample.tapSettled()
+        let example = app.element("csv.sample.text")
+        XCTAssertTrue(example.waitForExistence(timeout: 5))
+        XCTAssertEqual(example.label, "Sample CSV with two transactions")
+        let records = example.value as? String ?? ""
+        XCTAssertTrue(records.contains("Expense, Groceries, Market, 24.50"))
+        XCTAssertTrue(records.contains("Income, Salary, Pay, 1250.00"))
+        XCTAssertTrue(app.labelled(containing: "date, type, category, description and amount").exists)
+        XCTAssertTrue(app.buttons["csv.sample.save"].exists)
+        app.buttons["Done"].tapSettled()
+        let restore = app.buttons["settings.importBackup"]
+        XCTAssertTrue(scrollTo(restore))
+        XCTAssertEqual(restore.label, "Restore backup")
+        XCTAssertTrue((restore.value as? String ?? "").contains("Replaces current data"))
+        XCTAssertEqual(app.buttons["settings.exportBackup"].label, "Save backup file")
+    }
+
     /// Hide balances masks Home's amounts with dots, and turning it off
     /// shows them again.
     func testHideBalancesMasksAndUnmasksHome() throws {
-        app.showDollarAmounts()
+        prepareDashboard()
         app.goToHomeRoot()
         let hero = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Cash flow, '")).firstMatch
         XCTAssertTrue(hero.waitForExistence(timeout: 5))
         XCTAssertTrue(hero.label.contains("$"), "amounts shown: \(hero.label)")
-        let gauge = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Spent,'")).firstMatch
+        let gauge = app.element("home.safeToSpend")
         XCTAssertTrue(gauge.label.contains("$"))
 
         unmaskOnTearDown = true
@@ -151,6 +187,34 @@ final class SettingsUITests: XCTestCase {
         XCTAssertFalse(hero.label.contains("$"))
         XCTAssertTrue(gauge.waitUntil("label CONTAINS %@", [dots]), "gauge masked: \(gauge.label)")
         XCTAssertFalse(gauge.label.contains("$"))
+        app.buttons["See all transactions"].firstMatch.tapSettled()
+        let row = app.buttons.matching(identifier: "flow.all.row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains(dots))
+        row.tapSettled()
+        XCTAssertTrue(app.buttons["privacy.reveal"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["Amount"].exists)
+        app.buttons["privacy.reveal"].tapSettled()
+        let amount = app.textFields["Amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        let original = amount.value as? String
+        app.buttons["Make this recurring"].tapSettled()
+        XCTAssertTrue(app.element("recurring.form.title").waitForExistence(timeout: 10))
+        amount.replaceText(with: "137.85")
+
+        // Re-cover the schedule without losing edits. Returning to the
+        // original entry preserves its own amount and never updates it.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["privacy.reveal"].waitForExistence(timeout: 10))
+        XCTAssertFalse(amount.exists)
+        app.buttons["privacy.reveal"].tapSettled()
+        XCTAssertTrue(amount.waitForValue("137.85"))
+        app.buttons["Back"].firstMatch.tapSettled()
+        XCTAssertTrue(app.buttons["Make this recurring"].waitForExistence(timeout: 5))
+        XCTAssertEqual(amount.value as? String, original)
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 5))
 
         app.openSettings()
         hide.tapSettled()

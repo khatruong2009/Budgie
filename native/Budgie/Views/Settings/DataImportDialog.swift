@@ -21,35 +21,66 @@ struct DataImportDialog: View {
     /// Prefix of the accessibility identifiers (`<prefix>.title`, `.message`,
     /// `.cancel`, `.confirm`).
     let identifier: String
+    var issues: String? = nil
     let onCancel: () -> Void
     let onConfirm: @MainActor () async -> Void
 
     @State private var busy = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     private var actionColor: Color { destructive ? BudgieColor.danger : BudgieColor.accent }
 
     var body: some View {
+        // Keep the warning and both actions in a single scroll area
+        // when pinned buttons would crowd out the text in landscape.
+        let scrollActions = verticalSize == .compact && textSize >= .xxLarge
         VStack(spacing: 0) {
+            DialogScroll {
+                VStack(spacing: 0) {
+                    preview
+                    if scrollActions { buttons }
+                }
+            }
+            if !scrollActions { buttons }
+        }
+        .budgieDialogDismissDisabled(busy)
+    }
+
+    private var preview: some View {
+        VStack(spacing: 12) {
             DialogTitle(text: title)
                 .accessibilityIdentifier("\(identifier).title")
             if let message {
-                DialogMessage(text: message, identifier: "\(identifier).message")
+                Text(message).textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("\(identifier).message")
             }
-            HStack(spacing: 12) {
-                PillButton(title: CSVImport.cancelButtonTitle, color: BudgieColor.textPrimary, height: 44, action: onCancel)
-                    .disabled(busy)
-                    .opacity(busy ? 0.4 : 1)
-                    .accessibilityIdentifier("\(identifier).cancel")
-                if busy {
-                    busyPill
-                } else {
-                    PillButton(title: confirmTitle, color: actionColor, filled: true, height: 44, action: confirm)
-                        .accessibilityIdentifier("\(identifier).confirm")
-                }
+            if let issues {
+                Text(issues).textStyle(.sheetBlurb).foregroundStyle(BudgieColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("\(identifier).issues")
             }
-            .padding(.top, Metrics.spacingL)
         }
-        .budgieDialogDismissDisabled(busy)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var buttons: some View {
+        let actions = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return actions {
+            PillButton(title: CSVImport.cancelButtonTitle, color: BudgieColor.textPrimary, minHeight: 44, action: onCancel)
+                .disabled(busy)
+                .opacity(busy ? 0.4 : 1)
+                .accessibilityIdentifier("\(identifier).cancel")
+            if busy {
+                busyPill
+            } else {
+                PillButton(title: confirmTitle, color: actionColor, filled: true, minHeight: 44, action: confirm)
+                    .accessibilityIdentifier("\(identifier).confirm")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .padding(.top, Metrics.spacingL)
     }
 
     /// The action pill while it runs: its fill with the spinner in place of

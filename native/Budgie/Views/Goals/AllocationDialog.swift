@@ -1,7 +1,7 @@
 import BudgieCore
 import SwiftUI
 
-/// Add money (`_AllocationDialog`, savings_goals_page.dart:1219-1400). The
+/// Record savings (`_AllocationDialog`, savings_goals_page.dart:1219-1400). The
 /// amount must be above 0; there is no upper limit (over-funding is allowed).
 ///
 /// "Finish goal" fills the remainder rounded to cents, as Flutter, but while
@@ -15,41 +15,90 @@ struct AllocationDialog: View {
     let onCancel: () -> Void
     let onSubmit: (Double) -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var focusRequest: FieldFocus?
     @State private var text = ""
     @State private var error: String?
     @State private var chipTaps = 0
 
     var body: some View {
+        let scrollingActions = textSize >= .xxLarge || verticalSize == .compact
         VStack(spacing: 0) {
-            DialogTitle(text: "Add money", centersLines: false)
-            Text(goal.name)
-                .textStyle(.note)
-                .foregroundStyle(BudgieColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 6)
             DialogScroll {
                 VStack(alignment: .leading, spacing: 12) {
+                    DialogTitle(text: "Record savings", centersLines: false)
+                    Text(goal.name).textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                    Text("Updates this goal only. No transfer or expense.")
+                        .textStyle(.sheetBlurb).foregroundStyle(BudgieColor.textSecondary)
                     BudgieField(
-                        title: "Allocation amount", text: $text, prompt: "0.00",
+                        title: "Savings amount", text: $text, prompt: "0.00",
                         symbol: AmountInput.currencySymbolName(formatter), keyboard: .decimalPad,
-                        error: error, autofocus: true)
-                    FlowLayout(spacing: Metrics.spacingS) {
-                        quickChip(25, identifier: "goals.allocate.chip.25")
-                        quickChip(100, identifier: "goals.allocate.chip.100")
-                        if goal.remainingAmount > 0 {
-                            chip("Finish goal", spoken: "Finish goal", fill: goal.finishAmount, identifier: "goals.allocate.chip.finish")
+                        error: error, autofocus: !scrollingActions)
+                    progressPreview
+                    if formatter.hideBalances {
+                        Text("Quick amounts and Finish goal are hidden while balances are hidden.")
+                            .textStyle(.caption).foregroundStyle(BudgieColor.textSecondary)
+                    } else {
+                        FlowLayout(spacing: Metrics.spacingS) {
+                            quickChip(25, identifier: "goals.allocate.chip.25")
+                            quickChip(100, identifier: "goals.allocate.chip.100")
+                            if goal.remainingAmount > 0 {
+                                chip("Finish goal", spoken: "Finish goal", fill: goal.finishAmount, identifier: "goals.allocate.chip.finish")
+                            }
                         }
                     }
+                    if scrollingActions { actions }
                 }
             }
-            .padding(.top, 20)
-            DialogButtons(
-                cancelId: "goals.allocate.cancel", submitTitle: "Add money", submitId: "goals.allocate.submit",
-                symbol: "plus", cancel: onCancel, submit: submit)
+            if !scrollingActions { actions }
         }
+        .validationFocus(focusRequest)
         .disabled(busy)
+        .onChange(of: text) { _, _ in error = nil }
         .sensoryFeedback(.selection, trigger: chipTaps)
+    }
+
+    private var actions: some View {
+        DialogButtons(
+            cancelId: "goals.allocate.cancel", submitTitle: "Record savings", submitId: "goals.allocate.submit",
+            busy: busy, top: 14, cancel: onCancel, submit: submit)
+    }
+
+    private var progressPreview: some View {
+        let figures = Self.preview(
+            saved: goal.currentAmount, adding: amount, target: goal.targetAmount, formatter: formatter)
+        let spoken = formatter.hideBalances ? "Balances hidden" : figures.map(\.spoken).joined(separator: ", ")
+        return RowOrColumn(rowSpacing: 12, columnSpacing: Metrics.spacingS, spreads: true) {
+            ForEach(figures, id: \.label) { figure in
+                VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
+                    Text(figure.label).textStyle(.captionStrong).foregroundStyle(BudgieColor.textSecondary)
+                    Text(figure.value).textStyle(.sheetRowValue).moneyLine()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(BudgieColor.textPrimary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Savings progress")
+        .accessibilityValue(spoken)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier("goals.allocate.preview")
+    }
+
+    struct Figure {
+        let label: String
+        let value: String
+        var spoken: String { "\(label) \(value)" }
+    }
+
+    static func preview(saved: Double, adding: Double?, target: Double, formatter: MoneyFormatter) -> [Figure] {
+        var figures = [Figure(label: "Now", value: formatter.format(saved))]
+        if let adding, adding > 0, (saved + adding).isFinite {
+            figures.append(Figure(label: "After saving", value: formatter.format(saved + adding)))
+        }
+        figures.append(Figure(label: "Goal", value: formatter.format(target)))
+        return figures
     }
 
     private func quickChip(_ amount: Double, identifier: String) -> some View {
@@ -75,7 +124,7 @@ struct AllocationDialog: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken)
-        .accessibilityHint("Fills the allocation amount")
+        .accessibilityHint("Fills the savings amount")
         .accessibilityIdentifier(identifier)
     }
 
@@ -83,14 +132,15 @@ struct AllocationDialog: View {
     /// parsed amount; nil unless above 0.
     private var amount: Double? {
         let finish = goal.finishAmount
-        if finish > 0, text == formatter.formatNumber(finish, decimalDigits: 2) { return finish }
+        if !formatter.hideBalances, finish > 0, text == formatter.formatNumber(finish, decimalDigits: 2) { return finish }
         return AmountParser.parse(text, formatter: formatter).flatMap { $0 > 0 ? $0 : nil }
     }
 
     private func submit() {
         guard !busy else { return }
-        guard let amount else {
+        guard let amount, (goal.currentAmount + amount).isFinite else {
             let message = "Enter an amount greater than 0"
+            focusRequest = FieldFocus("Savings amount")
             error = message
             AccessibilityNotification.Announcement(message).post()
             return

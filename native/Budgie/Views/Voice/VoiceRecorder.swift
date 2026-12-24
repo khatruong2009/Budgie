@@ -100,7 +100,7 @@ final class VoiceRecorder: VoiceCapturing {
     }
 
     /// A call, Siri or an alarm taking the session ends the recording; the
-    /// stage machine stops and goes on with what there is.
+    /// stage machine keeps the recording local until Send or Discard.
     private func observeInterruptions() {
         removeInterruptionObserver()
         interruptionObserver = NotificationCenter.default.addObserver(

@@ -83,9 +83,8 @@ private extension View {
     }
 }
 
-/// `_SettingsRow` (sp:1227-1310): the tile, title (15 w600) and a one-line
-/// subtitle (12 secondary; two lines at accessibility text sizes), then the
-/// trailing view. With `action` the whole row is a button (light haptic, no
+/// `_SettingsRow` (sp:1227-1310): the tile, title, subtitle and trailing
+/// view. With `action` the whole row is a button (light haptic, no
 /// visible press state, VoiceOver "title, subtitle"); without one it is
 /// plain. While `busy` VoiceOver hears `busyLabel` ("Exporting", "Importing",
 /// "Restoring") for the subtitle.
@@ -111,12 +110,10 @@ struct SettingsRow<Trailing: View>: View {
     }
 
     @ViewBuilder private var content: some View {
-        let row = HStack(spacing: 14) {
-            SettingsTile(symbol: symbol, color: color, tile: tile, iconSize: iconSize)
-            SettingsRowText(title: title, subtitle: subtitle)
-            trailing()
-        }
-        .settingsRowInsets()
+        let row = SettingsRowContent(
+            tile: SettingsTile(symbol: symbol, color: color, tile: tile, iconSize: iconSize),
+            title: title, subtitle: subtitle, trailing: trailing
+        )
         .contentShape(Rectangle())
 
         if let action {
@@ -165,41 +162,31 @@ struct SettingsToggleRow: View {
     var identifier: String
 
     var body: some View {
-        HStack(spacing: 14) {
-            SettingsTile(symbol: symbol, color: color, iconSize: iconSize)
-            SettingsRowText(title: title, subtitle: subtitle)
-                .accessibilityHidden(true)
+        SettingsRowContent(
+            tile: SettingsTile(symbol: symbol, color: color, iconSize: iconSize),
+            title: title, subtitle: subtitle
+        ) {
             Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .tint(BudgieColor.switchOn)
                 .accessibilityHint(subtitle)
                 .accessibilityIdentifier(identifier)
         }
-        .settingsRowInsets()
     }
 }
 
-/// `_ThemeRow` (sp:1156-1224): the moon tile, "Theme" with a subtitle that
-/// wraps (no line limit), and the Light | Dark | Auto pills (about 170pt).
-/// When the pills leave the text under 80pt (large text sizes) they move
-/// under it.
+/// The selector moves below the label when the two no longer fit.
+/// Its three segments stack at accessibility sizes.
 struct SettingsThemeRow: View {
     @Binding var selection: Int
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        RowOrColumn(rowSpacing: 14, columnSpacing: 12, spreads: true) {
             HStack(spacing: 14) {
                 tile
-                text.frame(minWidth: 80, idealWidth: 80, maxWidth: .infinity)
-                pills
+                text
             }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    tile
-                    text
-                }
-                pills
-            }
+            pills
         }
         .settingsRowInsets()
     }
@@ -216,26 +203,55 @@ struct SettingsThemeRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Capped at AX2 so the three pills still fit the card's width.
     private var pills: some View {
         SegmentedPills(items: ["Light", "Dark", "Auto"], selection: $selection, fillWidth: true)
-            .frame(width: 170)
+            .frame(minWidth: 170)
             .fixedSize(horizontal: false, vertical: true)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Theme mode")
             .accessibilityIdentifier("settings.theme")
     }
 }
 
+/// Give both lines the full card width at accessibility sizes. Keep
+/// the control alongside the icon so the switch stays easy to locate.
+private struct SettingsRowContent<Trailing: View>: View {
+    let tile: SettingsTile
+    let title: String
+    let subtitle: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let stacked = textSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Metrics.spacingS))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            if stacked {
+                HStack {
+                    tile
+                    Spacer()
+                    trailing()
+                }
+            } else {
+                tile
+            }
+            // The outer row or the switch supplies both strings.
+            SettingsRowText(title: title, subtitle: subtitle)
+                .accessibilityHidden(true)
+            if !stacked { trailing() }
+        }
+        .settingsRowInsets()
+    }
+}
+
 /// Title (`rowTitle`) over the subtitle (`rowSubtitle`, secondary), 2 apart.
-/// A one-line subtitle gets a second line at accessibility text sizes,
-/// where one line keeps only its first word or two (Flutter clips it).
+/// Privacy and export explanations must stay visible at every text size.
 private struct SettingsRowText: View {
     let title: String
     let subtitle: String
-
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
@@ -245,7 +261,7 @@ private struct SettingsRowText: View {
             Text(subtitle)
                 .textStyle(.rowSubtitle)
                 .foregroundStyle(BudgieColor.textSecondary)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

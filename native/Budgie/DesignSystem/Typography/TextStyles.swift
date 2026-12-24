@@ -44,10 +44,10 @@ extension TextSpec {
     static let sheetRowLabel = TextSpec(face: .gabaritoRegular, size: 15, height: 1.3, relativeTo: .subheadline)
     static let sheetRowValue = TextSpec(face: .monoSemiBold, size: 14, height: 1.3, tabular: true, relativeTo: .footnote)
     static let goalTitle = TextSpec(face: .gabaritoBold, size: 18, tracking: -0.3, height: 1.25, relativeTo: .headline)
-    static let rowTitle = TextSpec(face: .gabaritoSemiBold, size: 15, height: 1.25, relativeTo: .body)
+    static let rowTitle = TextSpec(face: .gabaritoSemiBold, size: 16, height: 1.25, relativeTo: .body)
     /// `rowTitle` at 14: month chips and pills.
     static let chipLabel = TextSpec(face: .gabaritoSemiBold, size: 14, height: 1.25, relativeTo: .subheadline)
-    static let rowSubtitle = TextSpec(face: .gabaritoRegular, size: 12, height: 1.25, relativeTo: .caption)
+    static let rowSubtitle = TextSpec(face: .gabaritoRegular, size: 13, height: 1.25, relativeTo: .footnote)
     static let amount = TextSpec(face: .gabaritoBold, size: 16, tabular: true, relativeTo: .body)
     static let amountSmall = TextSpec(face: .gabaritoBold, size: 15, tabular: true, relativeTo: .body)
     static let chipAmount = TextSpec(face: .gabaritoBold, size: 24, tracking: -0.5, height: 1.15, tabular: true, relativeTo: .title2)
@@ -109,6 +109,15 @@ extension View {
 }
 
 extension View {
+    /// Keep the sign, digits, grouping and currency symbol together. Use
+    /// after the surrounding row has had a chance to stack the amount.
+    func moneyLine() -> some View {
+        lineLimit(1)
+            .allowsTightening(true)
+            .minimumScaleFactor(0.5)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     /// A sheet's title: `sheetTitle` in the primary colour, as a header.
     func sheetTitleStyle() -> some View {
         textStyle(.sheetTitle)
@@ -196,9 +205,10 @@ private struct TextStyleModifier: ViewModifier {
         // SwiftUI rounds a Text's height up to the pixel grid; take that
         // back out of the bottom so the frame is exactly Flutter's.
         let pixelRounding = (natural * displayScale - 0.001).rounded(.up) / displayScale - natural
-        let font = Font.custom(spec.face.postScriptName, fixedSize: scaledSize)
+        // Let SwiftUI scale the actual font, including when a lazy list
+        // reuses the label. The scaled metric above is only for leading.
         content
-            .font(spec.tabular ? font.monospacedDigit() : font)
+            .font(spec.font())
             .tracking(spec.tracking)
             .textCase(spec.uppercase ? .uppercase : nil)
             .lineSpacing(max(0, line - natural))

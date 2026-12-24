@@ -42,10 +42,14 @@ final class RouteOverPresentationUITests: XCTestCase {
         XCTAssertTrue(pickerCancel.waitForNonExistence(timeout: 5))
         app.textFields["Description"].enterText("Routed income")
         amount.enterText("5")
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(title("Add Income").waitForNonExistence(timeout: 5))
-        // Home rows are combined accessibility elements, not buttons.
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Routed income'")).firstMatch
+        // The receipt can be dismissed immediately to reach controls below it.
+        let dismissReceipt = app.buttons["toast.dismiss"]
+        XCTAssertTrue(dismissReceipt.waitForExistence(timeout: 3))
+        dismissReceipt.tap()
+        XCTAssertTrue(dismissReceipt.waitForNonExistence(timeout: 3))
+        let row = app.buttons.matching(NSPredicate(format: "label == 'Routed income'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the routed form saved")
 
         // Over an edit form (Home > SEE ALL > row) and its date picker.

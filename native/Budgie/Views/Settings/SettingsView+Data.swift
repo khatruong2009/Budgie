@@ -35,6 +35,7 @@ extension SettingsView {
     struct Confirmation: Identifiable {
         enum Kind {
             case csv(CSVImport.Summary)
+            case csvIssues(String, String)
             case restore(RestorePlan)
         }
 
@@ -180,8 +181,12 @@ extension SettingsView {
         do {
             let summary = try await model.previewCSVImport(bytes)
             if let empty = summary.emptyResultMessage {
-                finishDataTask()
-                showToast(empty)
+                if let issues = CSVSample.issues(summary.rowErrors) {
+                    confirmation = Confirmation(kind: .csvIssues(empty.text, issues))
+                } else {
+                    finishDataTask()
+                    showToast(empty)
+                }
             } else {
                 confirmation = Confirmation(kind: .csv(summary))
             }
@@ -206,11 +211,23 @@ extension SettingsView {
     @ViewBuilder
     func confirmationDialog(_ confirmation: Confirmation) -> some View {
         switch confirmation.kind {
+        case .csvIssues(let summary, let issues):
+            VStack(spacing: Metrics.spacingM) {
+                DialogScroll {
+                    VStack(alignment: .leading, spacing: Metrics.spacingM) {
+                        Text(summary).textStyle(.cardTitle).foregroundStyle(BudgieColor.textPrimary)
+                        Text(issues).textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                            .accessibilityIdentifier("csvimport.issues")
+                    }
+                }
+                PillButton(title: "Done", filled: true, minHeight: 44, action: closeConfirmation)
+                    .accessibilityIdentifier("csvimport.issues.done")
+            }
         case .csv(let summary):
             DataImportDialog(
                 title: summary.confirmTitle, message: summary.confirmMessage, confirmTitle: CSVImport.importButtonTitle,
                 destructive: false, busyLabel: DataTask.importCSV.busyLabel, identifier: "csvimport.confirm",
-                onCancel: closeConfirmation
+                issues: CSVSample.issues(summary.rowErrors), onCancel: closeConfirmation
             ) {
                 let saved = await model.importCSV(summary)
                 closeConfirmation()

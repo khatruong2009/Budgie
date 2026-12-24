@@ -32,6 +32,50 @@ final class WorthUITests: XCTestCase {
         field.typeSettled(text)
     }
 
+    /// Exercise the fully scrolling editor without changing the user's
+    /// size preference or saving an account.
+    func testLargestTextBalanceTypeAndMonth() {
+        app.terminate()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        defer { app.launchArguments = [] }
+        app.budgie()
+        app.tab("Worth")
+        app.buttons["worth.add"].tapSettled()
+        let editor = app.element("worth.editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        func reach(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(app.revealInDialog(control), "\(control) should be reachable", file: file, line: line)
+        }
+
+        let balance = app.textFields["Asset balance"]
+        balance.enterText("120")
+        app.buttons["field.done"].firstMatch.tapSettled()
+        let save = app.buttons["worth.editor.save"]
+        reach(save)
+        save.tapSettled()
+        let name = app.textFields["Account name"]
+        XCTAssertTrue(app.staticTexts["Name is required"].waitForExistence(timeout: 5))
+        XCTAssertTrue(name.isHittable, "Validation scrolls to Account name")
+        name.enterText("Personal loan\n")
+        let liability = app.buttons["worth.editor.liability"]
+        reach(liability)
+        liability.tapSettled()
+        XCTAssertTrue(liability.waitUntil("isSelected == true"))
+        let pick = app.buttons["worth.editor.month"]
+        reach(pick)
+        pick.tapSettled()
+        let current = editor.buttons[monthName("LLLL yyyy")]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        reach(current)
+        current.tapSettled()
+        XCTAssertTrue(current.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Liability balance"].value as? String, "120")
+        let cancel = app.buttons["worth.editor.cancel"]
+        reach(cancel)
+        cancel.tapSettled()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+
     /// net_worth_page_widget_test.dart:18: the add button opens "Add
     /// account" with "Balance month", and Cancel closes it.
     func testAddAccountDialogOpensAndCancels() throws {
@@ -57,7 +101,7 @@ final class WorthUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No net worth accounts yet"].waitForExistence(timeout: 10))
 
         // Add an account from the empty state.
-        app.buttons["worth.empty.add"].tap()
+        app.buttons["worth.add"].tap()
         XCTAssertTrue(app.element("worth.editor").waitForExistence(timeout: 5))
         app.textFields["Account name"].enterText(Self.account)
         app.textFields["Asset balance"].enterText("1000")
@@ -78,7 +122,7 @@ final class WorthUITests: XCTestCase {
         app.buttons["worth.editor.save"].tapSettled()
         XCTAssertTrue(app.element("worth.editor").waitForNonExistence(timeout: 5))
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertEqual(row.label, "\(Self.account), $1,250")
+        XCTAssertEqual(row.label, "\(Self.account), $1,250.00")
 
         // Long-press: View History.
         app.revealAboveTabBar(row)

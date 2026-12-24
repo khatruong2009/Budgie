@@ -13,10 +13,13 @@ enum AccountHistoryText {
 /// `_AccountHistoryHeroCard` (NW:1577-1762) as a plain card (Flutter washes
 /// it with the account colour).
 struct AccountHistoryHeroCard: View {
+    let name: String
     let type: NetWorthEntryType
     let color: Color
     let history: NetWorthAccountHistory
     let formatter: MoneyFormatter
+
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private struct MetaChip {
         let symbol: String
@@ -30,15 +33,22 @@ struct AccountHistoryHeroCard: View {
         let balance = formatter.formatSigned(history.latestAmount)
         let lastUpdate = NetWorthText.lastUpdate(history.latest?.recordedAt)
         let chips = metaChips
+        let stacked = textSize >= .xxLarge || name.count > 22
+        let heading = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Metrics.spacingS))
+            : AnyLayout(HStackLayout(spacing: 0))
 
         GlowCard(padding: 24) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    IconTile(symbol: type.arrowSymbol, color: color, size: 48, iconSize: 24)
-                        .padding(.trailing, Metrics.spacingM)
+                heading {
+                    if !stacked {
+                        IconTile(symbol: type.arrowSymbol, color: color, size: 48, iconSize: 24)
+                            .padding(.trailing, Metrics.spacingM)
+                    }
                     VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
-                        Text("Balance history")
+                        Text(name)
                             .textStyle(.cardTitle)
+                            .fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(BudgieColor.textPrimary)
                         Text(lastUpdate)
                             .textStyle(.rowSubtitle)
@@ -53,28 +63,19 @@ struct AccountHistoryHeroCard: View {
                     .textStyle(.eyebrow)
                     .foregroundStyle(BudgieColor.textSecondary)
                     .padding(.top, Metrics.spacingL)
-                // `FittedBox(scaleDown)`: one line, shrunk to fit.
-                Text(balance)
-                    .textStyle(.heroSmall)
-                    .foregroundStyle(BudgieColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.3)
-                    .padding(.top, 6)
-                // `Wrap(spacing: 8, runSpacing: 8)` of at most three chips.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Metrics.spacingS) { chipViews(chips[...]) }
-                    VStack(alignment: .leading, spacing: Metrics.spacingS) {
-                        HStack(spacing: Metrics.spacingS) { chipViews(chips.prefix(2)) }
-                        chipViews(chips.dropFirst(2))
-                    }
-                    VStack(alignment: .leading, spacing: Metrics.spacingS) { chipViews(chips[...]) }
+                    Text(balance).textStyle(.heroSmall).fixedSize()
+                    Text(balance).textStyle(.metricAmount).moneyLine()
                 }
-                .padding(.top, Metrics.spacingM)
+                .foregroundStyle(BudgieColor.textPrimary)
+                .padding(.top, 6)
+                FlowLayout(spacing: Metrics.spacingS) { chipViews(chips) }
+                    .padding(.top, Metrics.spacingM)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            ([isAsset ? "Asset balance history" : "Liability balance history", "Current balance \(balance)", lastUpdate]
+            ([name, isAsset ? "Asset balance history" : "Liability balance history", "Current balance \(balance)", lastUpdate]
                 + chips.map(\.label)).joined(separator: ". "))
         .accessibilityIdentifier("worth.history.hero")
     }
@@ -106,18 +107,17 @@ struct AccountHistoryHeroCard: View {
     }
 
     /// `_metaChip`.
-    private func chipViews(_ chips: ArraySlice<MetaChip>) -> some View {
+    private func chipViews(_ chips: [MetaChip]) -> some View {
         ForEach(chips.indices, id: \.self) { index in
             let chip = chips[index]
             HStack(spacing: 6) {
                 Image(systemName: chip.symbol).font(.system(size: 12, weight: .medium))
-                Text(chip.label).textStyle(.badgeSmall).lineLimit(1)
+                Text(chip.label).textStyle(.badgeSmall).moneyLine()
             }
             .foregroundStyle(chip.color)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(chip.background, in: Capsule())
-            .fixedSize()
         }
     }
 }
@@ -164,6 +164,7 @@ struct AccountTimelineRow: View {
     let formatter: MoneyFormatter
     let onDelete: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .body) private var trashSize: CGFloat = 16
 
     var body: some View {
@@ -176,32 +177,26 @@ struct AccountTimelineRow: View {
 
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                IconTile(symbol: "calendar", color: color)
-                    .padding(.trailing, 12)
-                VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
-                    Text(date)
-                        .textStyle(.rowTitle)
-                        .foregroundStyle(BudgieColor.textPrimary)
-                    Text(time)
-                        .textStyle(.rowSubtitle)
-                        .foregroundStyle(BudgieColor.textSecondary)
+                if textSize < .xxLarge {
+                    IconTile(symbol: "calendar", color: color)
+                        .padding(.trailing, 12)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: Metrics.spacingXXS) {
-                    Text(amount)
-                        .textStyle(.amountSmall)
-                        .foregroundStyle(BudgieColor.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    if let change {
-                        Text(change)
-                            .textStyle(.badge)
-                            .foregroundStyle(changeColor)
-                            .lineLimit(1)
+                RowOrColumn(spreads: true) {
+                    VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
+                        Text(date).textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                        Text(time).textStyle(.rowSubtitle).foregroundStyle(BudgieColor.textSecondary)
+                    }
+                    VStack(alignment: textSize >= .xxLarge ? .leading : .trailing, spacing: Metrics.spacingXXS) {
+                        Text(amount)
+                            .textStyle(.amountSmall)
+                            .foregroundStyle(BudgieColor.textPrimary)
+                            .moneyLine()
+                        if let change {
+                            Text(change).textStyle(.badge).foregroundStyle(changeColor).moneyLine()
+                        }
                     }
                 }
-                .padding(.leading, Metrics.spacingS)
-                .layoutPriority(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([date, time, amount].joined(separator: ", ") + (change.map { ", change \($0)" } ?? ""))

@@ -12,6 +12,7 @@ import XCTest
 final class VoiceUITests: XCTestCase {
     let app = XCUIApplication()
     private var audioURL: URL!
+    private var restoreVisibleBalances = false
 
     static let transcript = "lunch at Chipotle twelve fifty"
     static let generic = "Something went wrong. Try again."
@@ -25,6 +26,13 @@ final class VoiceUITests: XCTestCase {
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: audioURL)
+        if restoreVisibleBalances {
+            app.budgie()
+            app.openSettings()
+            let toggle = app.switches["settings.hideBalances"]
+            if toggle.value as? String == "1" { toggle.tapSettled() }
+            XCTAssertTrue(toggle.waitForValue("0"))
+        }
     }
 
     // MARK: Launch
@@ -65,8 +73,17 @@ final class VoiceUITests: XCTestCase {
     private var message: XCUIElement { app.staticTexts["voice.message"] }
     private var quoted: XCUIElement { app.staticTexts["voice.transcript"] }
 
+    private func startFromDisclosure(file: StaticString = #filePath, line: UInt = #line) {
+        let start = app.buttons["voice.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertTrue(app.staticTexts["voice.disclosure"].label.contains("OpenAI"), file: file, line: line)
+        XCTAssertFalse(listening.exists, "no automatic recording", file: file, line: line)
+        start.tapSettled()
+    }
+
     private func openVoiceFromHome(file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["home.voice"].tapSettled()
+        startFromDisclosure()
         XCTAssertTrue(listening.waitForExistence(timeout: 15), "LISTENING not shown", file: file, line: line)
     }
 
@@ -119,9 +136,9 @@ final class VoiceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Add Expense"].exists, "the form was dismissed by a swipe")
         XCTAssertTrue(app.textFields["Amount"].exists)
 
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Expense"].waitForNonExistence(timeout: 10), "form did not close")
-        let row = app.labelled(containing: "Chipotle lunch")
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", "Chipotle lunch")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the saved row is in Recent activity")
         XCTAssertTrue((row.value as? String ?? "").contains("Eating Out"), "row value: \(String(describing: row.value))")
 
@@ -134,7 +151,7 @@ final class VoiceUITests: XCTestCase {
 
         // Leave no data: delete the row from SEE ALL.
         app.buttons["See all transactions"].firstMatch.tapSettled()
-        let listed = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Chipotle lunch'")).firstMatch
+        let listed = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Chipotle lunch'")).firstMatch
         XCTAssertTrue(listed.waitForExistence(timeout: 10))
         listed.swipeLeft()
         let confirm = app.alerts["Delete Transaction"].buttons["Delete"]
@@ -208,6 +225,39 @@ final class VoiceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Add Expense"].waitForNonExistence(timeout: 5))
     }
 
+    func testHiddenTranscriptAndDraftNeedSeparateReveals() throws {
+        launch(stub: plan(chat: [["status": 500], ["content": reply()]]))
+        app.openSettings()
+        let hide = app.switches["settings.hideBalances"]
+        if hide.value as? String == "0" {
+            restoreVisibleBalances = true
+            hide.tapSettled()
+        }
+        XCTAssertTrue(hide.waitForValue("1"))
+        app.goToHomeRoot()
+        recordExpectingError(Self.generic)
+        let toggle = app.buttons["voice.toggleTranscript"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertFalse(quoted.exists)
+        XCTAssertFalse(app.labelled(containing: Self.transcript).exists)
+        toggle.tapSettled()
+        XCTAssertTrue(quoted.waitForExistence(timeout: 5))
+        XCTAssertEqual(quoted.label, "\"\(Self.transcript)\"")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertFalse(quoted.exists)
+        app.buttons["voice.tryAgain"].tapSettled()
+        let reveal = app.buttons["privacy.reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["Amount"].exists)
+        reveal.tapSettled()
+        expectForm("Add Expense")
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "12.50")
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(app.staticTexts["Add Expense"].waitForNonExistence(timeout: 5))
+    }
+
     /// A transcription failure has no transcript to quote; Try again
     /// transcribes the same recording again.
     func testTranscriptionFailureThenRetry() throws {
@@ -267,6 +317,7 @@ final class VoiceUITests: XCTestCase {
     func testMicrophoneDenied() throws {
         launch(hooks: ["BUDGIE_VOICE_MIC_DENIED": "1"])
         app.buttons["home.voice"].tapSettled()
+        startFromDisclosure()
         expectError("Microphone access is off. Enable it in Settings > Budgie.")
         XCTAssertFalse(quoted.exists)
         // Try again asks again and is denied again.
@@ -277,15 +328,39 @@ final class VoiceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home.voice"].isHittable, "back on Home")
     }
 
-    /// With the cap at 2 s the sheet moves on to THINKING by itself. (No
-    /// LISTENING or countdown assertions: the whole recording lasts about as
-    /// long as one accessibility query takes.)
-    func testRecordingCapMovesOnWithoutStop() throws {
+    func testDiscardReturnsWithoutADraft() throws {
+        launch(stub: plan())
+        openVoiceFromHome()
+        app.buttons["voice.discard"].tapSettled()
+        XCTAssertTrue(listening.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Add Expense"].exists)
+        XCTAssertTrue(app.buttons["home.voice"].isHittable)
+    }
+
+    func testBackgroundKeepsRecordingLocalUntilDiscard() throws {
+        launch(stub: plan())
+        openVoiceFromHome()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["voice.send"].waitForExistence(timeout: 10))
+        XCTAssertFalse(thinking.exists)
+        XCTAssertFalse(listening.exists)
+        app.buttons["voice.discard"].tapSettled()
+        XCTAssertTrue(app.buttons["voice.send"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["Amount"].exists)
+        XCTAssertTrue(app.buttons["home.voice"].isHittable)
+    }
+
+    func testRecordingCapWaitsForSend() throws {
         launch(
             stub: plan(transcribe: [["text": Self.transcript, "delayMs": 10000]]),
             hooks: ["BUDGIE_VOICE_MAX_SECONDS": "2"])
         app.buttons["home.voice"].tapSettled()
-        XCTAssertTrue(thinking.waitForExistence(timeout: 20), "the cap did not stop the recording")
+        startFromDisclosure()
+        XCTAssertTrue(app.buttons["voice.send"].waitForExistence(timeout: 20))
+        XCTAssertFalse(thinking.exists)
+        app.buttons["voice.send"].tapSettled()
+        XCTAssertTrue(thinking.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["voice.stop"].exists, "Stop is gone in THINKING")
         expectForm("Add Expense")
         app.buttons["Cancel"].firstMatch.tapSettled()
@@ -315,6 +390,7 @@ final class VoiceUITests: XCTestCase {
     func testDeepLinkOpensOneVoiceSheet() throws {
         launch(stub: plan())
         app.route("budgetapp://voice-add")
+        startFromDisclosure()
         XCTAssertTrue(listening.waitForExistence(timeout: 15), "voice-add did not open the voice sheet")
         app.route("budgetapp://voice_add")
         XCTAssertTrue(listening.waitForExistence(timeout: 5))
@@ -337,6 +413,7 @@ final class VoiceUITests: XCTestCase {
         app.buttons["Add transaction"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Expense"].waitForExistence(timeout: 10))
         app.route("budgetapp://voice-add")
+        startFromDisclosure()
         expectError("Microphone access is off. Enable it in Settings > Budgie.")
         app.buttons["voice.cancel"].tapSettled()
         XCTAssertTrue(message.waitForNonExistence(timeout: 5), "the voice sheet did not close")

@@ -132,16 +132,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         return false
     }
 
-    /// A screen that could not be reached. At accessibility-XXXL some sheets
-    /// need scrolling to reach their buttons, so there it is recorded as
-    /// skipped (FOLLOW-UP: audit those at XXXL by scrolling to them); at the
-    /// default size it fails the test.
+    /// The largest text pass also needs a usable path to every
+    /// requested screen. Log where it stopped before recovering.
     private func reportNavigationFailure(_ message: String) {
-        if runner.pass == "xxxl" {
-            AuditReport.write("xxxl | SKIPPED | \(message)")
-        } else {
-            XCTFail("[\(runner.pass)] \(message)")
-        }
+        let pass = runner?.pass ?? "setup"
+        AuditReport.write("\(pass) | NAVIGATION FAILED | \(message)")
+        XCTFail("[\(pass)] \(message)")
     }
 
     /// Taps an element that must be there; false (and a failure) when it is not.
@@ -228,7 +224,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         } }
     }
 
-    /// The three onboarding pages.
+    /// Both onboarding pages.
     func testOnboardingPages() throws {
         launch()
         rememberTheme()
@@ -237,10 +233,10 @@ final class AccessibilityAuditUITests: XCTestCase {
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "0"
         app.launch()
         runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
-        for page in 1...3 {
+        for page in 1...2 {
             guard expect(app.element("onboarding.page.\(page)"), "onboarding page \(page)", timeout: 20) else { break }
             runner.audit("Onboarding page \(page)")
-            if page < 3 { app.buttons["onboarding.next"].tapSettled() }
+            if page < 2 { app.buttons["onboarding.next"].tapSettled() }
         }
         app.buttons["onboarding.skip"].firstMatch.tapSettled()
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "1"
@@ -275,6 +271,18 @@ final class AccessibilityAuditUITests: XCTestCase {
         launch()
         runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         app.buttons["home.voice"].tapSettled()
+        if expect(app.buttons["voice.start"], "the privacy disclosure") {
+            XCTAssertTrue(app.staticTexts["Add by voice"].exists)
+            let disclosure = app.staticTexts["voice.disclosure"].label
+            for phrase in ["When you send", "OpenAI", "recording", "transcript", "today’s date",
+                           "category names", "custom ones", "review it before saving"] {
+                XCTAssertTrue(disclosure.contains(phrase), "Missing from the spoken disclosure: \(phrase)")
+            }
+            XCTAssertEqual(app.buttons["voice.start"].label, "Start recording")
+            XCTAssertEqual(app.buttons["voice.cancel"].label, "Cancel")
+            runner.audit("Voice entry disclosure")
+            app.buttons["voice.start"].tapSettled()
+        }
         if expect(app.staticTexts["voice.message"], "the voice error", timeout: 15) {
             runner.audit("Voice sheet, microphone denied")
             app.buttons["voice.cancel"].tapSettled()

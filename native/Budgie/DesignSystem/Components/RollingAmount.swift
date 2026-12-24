@@ -4,7 +4,7 @@ import SwiftUI
 /// 3.3.2): one cell per character of the formatted label, so the currency
 /// prefix/suffix and separators come from the formatter. Each digit is a
 /// clipped vertical reel that only rolls forward (upward), taking
-/// `c > n ? 10 - c + n : n - c` steps, all cells together over 900ms
+/// `c > n ? 10 - c + n : n - c` steps, all cells together over 380ms
 /// easeInOut; an unchanged digit stays still. On first appearance every
 /// digit rolls up from 0, and when the label's shape (length or any
 /// non-digit character) changes the cells are rebuilt and roll from 0 while
@@ -20,18 +20,19 @@ struct RollingAmount: View {
     let color: Color
     let style: TextSpec
     let hidden: Bool
+    let alignment: Alignment
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric private var fontSize: CGFloat
-    @State private var natural: CGSize = .zero
-    @State private var available: CGFloat = 0
     @State private var rowWidth: CGFloat?
 
-    init(text: String, color: Color, style: TextSpec = .hero, hidden: Bool = false) {
+    init(text: String, color: Color, style: TextSpec = .hero, hidden: Bool = false, alignment: Alignment = .center) {
         self.text = text
         self.color = color
         self.style = style
         self.hidden = hidden
+        self.alignment = alignment
         _fontSize = ScaledMetric(wrappedValue: style.size, relativeTo: style.relativeTo)
     }
 
@@ -42,6 +43,17 @@ struct RollingAmount: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+        } else if textSize.isAccessibilitySize || reduceMotion {
+            // One static value, without the off-screen rows of each reel
+            // feeding oversized accessibility measurements back into layout.
+            ViewThatFits(in: .horizontal) {
+                Text(text).textStyle(style).fixedSize()
+                Text(text).textStyle(.heroSmall).fixedSize()
+                Text(text).textStyle(.metricAmount).moneyLine()
+            }
+            .foregroundStyle(color)
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .accessibilityHidden(true)
         } else {
             rolling
         }
@@ -50,53 +62,49 @@ struct RollingAmount: View {
     @ViewBuilder private var rolling: some View {
         let rowHeight = style.lineHeight(scaledSize: fontSize)
         let skeleton = Self.skeleton(of: text)
-        let animation: Animation? = reduceMotion ? nil : Motion.easeInOut(0.9)
-        let measured = natural.width > 0 && available > 0
-        let scale = measured ? min(1, available / natural.width) : 1
+        let animation: Animation? = reduceMotion ? nil : Motion.easeInOut(0.38)
 
-        VStack(spacing: 0) {
-            // The width on offer is read from a view that only fills what it is
-            // proposed. Reading it from the frame below, whose width follows its
-            // content, froze the amount at whatever scale the first (transient)
-            // layout gave it: a third of its size at accessibility text sizes.
-            Color.clear.frame(height: 0).onGeometryChangeCompat { available = $0.width }
-            ZStack {
-                HStack(spacing: 0) {
-                    ForEach(Self.cells(of: text, skeleton: skeleton), id: \.id) { cell in
-                        Group {
-                            if let digit = cell.digit {
-                                DigitReel(digit: digit, style: style, rowHeight: rowHeight, animation: animation)
-                            } else {
-                                Text(String(cell.character))
-                                    .textStyle(style)
-                                    .fixedSize()
-                                    .frame(height: rowHeight)
-                            }
+        // The line box owns the layout. Measure only the fixed-size glyph
+        // row inside it. Scaling that row cannot change the width offered
+        // by the parent and trigger another layout of the hero.
+        GeometryReader { proxy in
+            let width = rowWidth ?? 0
+            let scale = width > 0 ? min(1, proxy.size.width / width) : 1
+            HStack(spacing: 0) {
+                ForEach(Self.cells(of: text, skeleton: skeleton), id: \.id) { cell in
+                    Group {
+                        if let digit = cell.digit {
+                            DigitReel(digit: digit, style: style, rowHeight: rowHeight, animation: animation)
+                        } else {
+                            Text(String(cell.character))
+                                .textStyle(style)
+                                .fixedSize()
+                                .frame(height: rowHeight)
                         }
-                        .transition(.identity)
                     }
+                    .transition(.identity)
                 }
-                .foregroundStyle(color)
-                .fixedSize()
-                .onGeometryChangeCompat { size in
-                    // Flutter's `AnimatedSize`: a rebuilt row eases to its new
-                    // width, clipped, over the same 900ms.
-                    if rowWidth == nil || animation == nil {
-                        rowWidth = size.width
-                    } else if rowWidth != size.width {
-                        withAnimation(animation) { rowWidth = size.width }
-                    }
-                }
-                .frame(width: rowWidth)
-                // Clips sideways only: a "$" may reach past the 1.0 line box.
-                .mask { Rectangle().padding(.vertical, -rowHeight / 2) }
             }
+            .foregroundStyle(color)
             .fixedSize()
-            .onGeometryChangeCompat { natural = $0 }
+            .onGeometryChangeCompat { size in
+                // Flutter's `AnimatedSize`: a rebuilt row eases to its new
+                // width, clipped, over the same 380ms.
+                if rowWidth == nil || animation == nil {
+                    rowWidth = size.width
+                } else if rowWidth != size.width {
+                    withAnimation(animation) { rowWidth = size.width }
+                }
+            }
+            .frame(width: rowWidth)
+            // Clips sideways only: a "$" may reach past the 1.0 line box.
+            .mask { Rectangle().padding(.vertical, -rowHeight / 2) }
             .scaleEffect(scale)
-            .frame(width: measured ? natural.width * scale : nil, height: measured ? natural.height * scale : nil)
-            .frame(minWidth: 0, maxWidth: .infinity)
+            .frame(width: width * scale, height: rowHeight)
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .opacity(width == 0 ? 0 : 1)
         }
+        .frame(height: rowHeight)
         // Each reel is an 11-row strip that `clipped()` hides but does not
         // stop from hit-testing: offset by its digit, a strip reaches up over
         // the month pill and wheel and swallows their touches.

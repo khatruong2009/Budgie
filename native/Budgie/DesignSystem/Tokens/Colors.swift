@@ -18,6 +18,8 @@ enum BudgieColor {
     static let cardBorder = dynamic(light: 0xFFDC_D4C4, dark: 0x12FF_FFFF, alpha: true)
     static let hairline = dynamic(light: 0xFFE6_DFD1, dark: 0x0FFF_FFFF, alpha: true)
     static let track = dynamic(light: 0xE4DDCE, dark: 0x161B24)
+    /// Comparison data, distinct from the neutral tracks in both themes.
+    static let comparison = dynamic(light: 0x756E61, dark: 0x6B798E)
     static let trackSecondary = dynamic(light: 0xCFC6B4, dark: 0x2A3140)
     /// Text fields, form rows and the date tile, on a card or sheet.
     static let fieldFill = dynamic(light: 0xF3EFE6, dark: 0x0B0E14)

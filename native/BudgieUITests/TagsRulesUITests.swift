@@ -181,26 +181,52 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(pattern.waitForNonExistence(timeout: 10), "rule dialog closed")
         let rule = app.labelled(exactly: merchant)
         reveal(rule)
-        XCTAssertEqual(rule.value as? String, "contains \u{00B7} Groceries \u{00B7} 1 tags")
+        XCTAssertEqual(rule.value as? String, "contains \u{00B7} Groceries \u{00B7} 1 tag")
 
         // The form: the description picks Groceries and selects the tag.
         openExpenseForm(description: description)
         XCTAssertTrue(waitUntil { self.wheelValue.contains("Groceries") }, "rule set the category, wheel shows \(wheelValue)")
         XCTAssertTrue(formChip(tag).waitForExistence(timeout: 5))
         XCTAssertTrue(formChip(tag).isSelected, "rule selected the tag")
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10), "form closed")
 
         // Flow SEE ALL lists the new tag; filtering by it finds the expense.
         openSeeAll()
+        app.buttons["flow.all.filters"].tapSettled()
         let filterChip = app.buttons[tag]
         XCTAssertTrue(filterChip.waitForExistence(timeout: 5), "SEE ALL lists the tag")
         if !filterChip.isHittable { app.swipeUp() }
         filterChip.tapSettled()
+        app.buttons["ledger.filters.apply"].tapSettled()
         let rows = app.buttons.matching(identifier: "flow.all.row")
         XCTAssertTrue(waitUntil { rows.count == 1 }, "one tagged row, got \(rows.count)")
         XCTAssertTrue(rows.firstMatch.label.contains(description))
         leaveSeeAll()
+
+        // A manual category and a removed rule tag survive further typing.
+        // Apply and Undo let the user opt in and get those exact choices back.
+        let corrected = description + " corrected"
+        openExpenseForm(description: corrected)
+        XCTAssertTrue(formChip(tag).waitUntil("isSelected == true"))
+        app.chooseCategory("Health")
+        formChip(tag).tapSettled()
+        app.textFields["Amount"].replaceText(with: "16")
+        XCTAssertEqual(wheelValue, "Health")
+        XCTAssertFalse(formChip(tag).isSelected)
+        app.buttons["form.rule.apply"].tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Groceries"))
+        XCTAssertTrue(formChip(tag).isSelected)
+        app.buttons["form.rule.undo"].tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Health"))
+        XCTAssertFalse(formChip(tag).isSelected)
+        app.buttons["form.add"].tapSettled()
+        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
+        app.buttons.matching(NSPredicate(format: "label == %@", corrected)).firstMatch.tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Health"))
+        XCTAssertFalse(formChip(tag).isSelected)
+        app.buttons["Cancel"].firstMatch.tapSettled()
+        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
 
         // Delete the tag while the rule uses it: Cancel keeps it; Delete
         // removes it, and the rule keeps its category without the tag.
@@ -223,6 +249,7 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.wheelValue.contains("Groceries") }, "rule still sets the category, wheel shows \(wheelValue)")
         XCTAssertFalse(formChip(tag).waitForExistence(timeout: 2), "tag chip gone from the form")
         app.buttons["Cancel"].tapSettled()
+        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
 
         // Delete the rule: instant, and the form no longer suggests.
@@ -239,11 +266,14 @@ final class TagsRulesUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertFalse(wheelValue.contains("Groceries"), "no suggestion, wheel shows \(wheelValue)")
         app.buttons["Cancel"].tapSettled()
+        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
 
         // Gone from SEE ALL's filter.
         openSeeAll()
+        app.buttons["flow.all.filters"].tapSettled()
         XCTAssertFalse(app.buttons[tag].waitForExistence(timeout: 2), "tag chip gone from SEE ALL")
+        app.buttons["ledger.filters.cancel"].tapSettled()
         leaveSeeAll()
     }
 
@@ -277,7 +307,51 @@ final class TagsRulesUITests: XCTestCase {
             XCTAssertFalse(wheelValue.contains(category), "no suggestion, wheel shows \(wheelValue)", file: file, line: line)
         }
         app.buttons["Cancel"].tapSettled()
+        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
+    }
+
+    /// A keyboard can move the whole card after it takes focus. Wait
+    /// for the numeric input and its own Done control inside the card.
+    private func enterBound(_ value: String, in field: XCUIElement) {
+        XCTAssertTrue(app.revealInDialog(field))
+        field.tapSettled()
+        let done = app.buttons["field.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { field.isHittable && done.isHittable })
+        field.typeSettled(value)
+        XCTAssertTrue(field.waitForValue(value))
+        done.tapSettled()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    }
+
+    func testLargestTextRuleBoundsAndRecovery() {
+        app.terminate()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        defer { app.launchArguments = [] }
+        app.budgie()
+        openTagsAndRules()
+        let add = app.buttons["rules.add"]
+        reveal(add)
+        add.tapSettled()
+        let merchant = app.textFields["Merchant text"]
+        XCTAssertTrue(merchant.waitForExistence(timeout: 5))
+        merchant.typeSettled("Rule limit check\n")
+        let maximum = app.textFields["Maximum amount"]
+        enterBound("20", in: app.textFields["Minimum amount"])
+        enterBound("10", in: maximum)
+        let submit = app.buttons["rules.editor.submit"]
+        XCTAssertTrue(app.revealInDialog(submit))
+        submit.tapSettled()
+        XCTAssertTrue(app.staticTexts["Minimum can't be more than maximum"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { maximum.isHittable })
+        let done = app.buttons["field.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "Invalid maximum is focused")
+        done.tapSettled()
+        let cancel = app.buttons["rules.editor.cancel"]
+        XCTAssertTrue(app.revealInDialog(cancel))
+        cancel.tapSettled()
+        XCTAssertTrue(merchant.waitForNonExistence(timeout: 5))
     }
 
     /// Edit a rule in place (pattern, category, a maximum), see the form
@@ -323,8 +397,7 @@ final class TagsRulesUITests: XCTestCase {
         pattern.typeSettled(String(repeating: XCUIKeyboardKey.delete.rawValue, count: merchant.count) + edited + "\n")
         pick("Eating Out", in: "rules.editor.category")
         let maximum = app.textFields["Maximum amount"]
-        maximum.tapSettled()
-        maximum.typeSettled("20")
+        enterBound("20", in: maximum)
         app.buttons["rules.editor.submit"].tapSettled()
         XCTAssertTrue(pattern.waitForNonExistence(timeout: 10), "editor closed")
         let editedRow = app.labelled(exactly: edited)

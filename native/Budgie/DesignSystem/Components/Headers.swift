@@ -13,17 +13,23 @@ struct BudgieHeader<Trailing: View, Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
-        HStack(spacing: 0) {
-            leading
+        Group {
             if centerTrailing {
-                trailing().frame(maxWidth: .infinity)
-                accessory().frame(width: 36, height: 36)
+                HStack(spacing: 0) {
+                    leading
+                    trailing().frame(maxWidth: .infinity)
+                    accessory().frame(width: 36, height: 36)
+                }
             } else {
-                Spacer(minLength: 12)
-                trailing()
+                // Preserve the actual period before the title or pill starts
+                // compressing. The stacked version scrolls with its page.
+                RowOrColumn(rowSpacing: 12, columnSpacing: 4, spreads: true) {
+                    leading
+                    trailing()
+                }
             }
         }
-        .frame(minHeight: 36)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .padding(EdgeInsets(top: 12, leading: Metrics.pageHorizontal, bottom: 0, trailing: Metrics.pageHorizontal))
     }
 
@@ -57,8 +63,27 @@ extension BudgieHeader where Trailing == EmptyView, Accessory == EmptyView {
     }
 }
 
+/// The same explicit exit on a scrollable breakdown or a dialog.
+/// Leave room around the 32pt symbol for a full-size hit region.
+struct CloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(BudgieColor.textPrimary)
+                .frame(width: 32, height: 32)
+                .background(BudgieColor.dialogCloseFill, in: Circle())
+                .tapArea(horizontal: 6, vertical: 6)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
+    }
+}
+
 /// Section header (`SectionHeader`): title plus an optional accent text link
-/// ("Edit", "See all"), baseline aligned, inset 4.
+/// ("Edit", "See all"). The link moves below a wide title.
 struct SectionHeader: View {
     let title: String
     var link: String? = nil
@@ -67,12 +92,11 @@ struct SectionHeader: View {
     var action: (() -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        RowOrColumn(rowSpacing: 8, columnSpacing: 4, spreads: true) {
             Text(title)
                 .textStyle(.sectionHeader)
                 .foregroundStyle(BudgieColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
             if let link {
                 HapticButton(action: { action?() }) {
                     // The text is about 18pt tall and 30-50pt wide; the tap
@@ -85,6 +109,7 @@ struct SectionHeader: View {
                 .accessibilityLabel(linkAccessibilityLabel ?? "\(link), \(title)")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
     }
 }

@@ -19,11 +19,13 @@ struct BudgetLimitSheet: View {
     private let prefill: String
     @State private var saving = false
     @State private var contentHeight: CGFloat = 0
-    /// The space below the handle with nothing trimmed (the measured height
-    /// plus the slack it was measured with).
-    @State private var untrimmedHeight: CGFloat = 0
-    @State private var keyboardSlack: CGFloat = 0
+    @State private var confirmingRemove = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
+    // A full-width category gains the space taken by the icon as text
+    // grows. Use one scaling curve, including at the AX boundary.
+    private static let categoryTitle = TextSpec(face: .gabaritoExtraBold, size: 24, tracking: -0.5, relativeTo: .largeTitle)
     private static let helper = "Set a positive amount for this category."
 
     init(category: String, currentLimit: Double?, formatter: MoneyFormatter) {
@@ -43,21 +45,26 @@ struct BudgetLimitSheet: View {
     }
 
     var body: some View {
-        // The space the sheet gives the content. A frame around the
-        // fixed-size content could not report less than the content's own
-        // height, so a sheet that had shrunk below it (after a fold with
-        // the keyboard up) was read as having room and the slack only grew.
-        Color.clear
-            .onGeometryChangeCompat {
-                untrimmedHeight = $0.height + keyboardSlack
-                updateKeyboardSlack()
-            }
-            .overlay(alignment: .top) { content }
-            .budgieSheetChrome()
-            .presentationDetents([
-                .height(BudgetSheetLayout.height(measured: contentHeight, estimate: estimatedHeight) - keyboardSlack)
-            ])
-            .interactiveDismissDisabled(saving)
+        ScrollView {
+            content.onGeometryChangeCompat { contentHeight = $0.height }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .budgieSheetChrome()
+        .presentationDetents(detents)
+        .interactiveDismissDisabled(saving || text != prefill)
+        .alert("Remove monthly limit?", isPresented: $confirmingRemove) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove limit", role: .destructive, action: remove)
+        } message: {
+            Text("Your \(category) transactions will stay in your budget.")
+        }
+        .protectAmounts(formatter.hideBalances && currentLimit != nil, sheet: true) { dismiss() }
+    }
+
+    private var detents: Set<PresentationDetent> {
+        guard textSize < .xxLarge, verticalSize != .compact else { return [.large] }
+        return [.height(BudgetSheetLayout.height(measured: contentHeight, estimate: estimatedHeight)), .large]
     }
 
     private var content: some View {
@@ -66,14 +73,17 @@ struct BudgetLimitSheet: View {
             header
             field.padding(.top, Metrics.spacingL)
             VStack(spacing: 12) {
-                PillButton(title: "Save", filled: true, height: Metrics.pillButtonHeight, loading: saving, action: save)
+                PillButton(title: "Save", filled: true, minHeight: Metrics.pillButtonHeight, loading: saving, action: save)
                     .disabled(!canSave)
                     .opacity(canSave ? 1 : Metrics.opacityDisabled)
                     .accessibilityIdentifier("budgets.limit.save")
+                PillButton(title: "Cancel", color: BudgieColor.textPrimary, minHeight: 44) { dismiss() }
+                    .disabled(saving)
+                    .accessibilityIdentifier("budgets.limit.cancel")
                 if currentLimit != nil {
                     PillButton(
-                        title: "Remove", symbol: "trash", color: BudgieColor.danger, height: Metrics.pillButtonHeight,
-                        action: remove
+                        title: "Remove", symbol: "trash", color: BudgieColor.danger, minHeight: Metrics.pillButtonHeight,
+                        action: { confirmingRemove = true }
                     )
                     .disabled(saving)
                     .opacity(saving ? Metrics.opacityDisabled : 1)
@@ -84,43 +94,22 @@ struct BudgetLimitSheet: View {
         }
         .padding(EdgeInsets(top: 12, leading: Metrics.pageHorizontal, bottom: 16, trailing: Metrics.pageHorizontal))
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChangeCompat {
-            contentHeight = $0.height
-            updateKeyboardSlack()
-        }
     }
 
-    /// The content's height at the default text size, so the sheet opens at
-    /// its final height instead of resizing once measured: 12, the header
-    /// (the 40pt tile), 24, the 64pt field, 6, the helper, 24, the 52pt Save
-    /// pill (and 12 and the Remove pill), 16.
-    private var estimatedHeight: CGFloat {
-        12 + 52 + 24 + 64 + 6 + 15 + 24 + 52 + (currentLimit != nil ? 12 + 52 : 0) + 16
-    }
-
-    /// The room left below the content, trimmed off the detent. With the
-    /// keyboard up the system keeps the sheet's home-indicator allowance
-    /// above the keyboard as empty space; trimming it leaves the content's
-    /// own 16pt bottom padding as the gap, as in Flutter. Without the
-    /// keyboard the content already reaches into that allowance, so nothing
-    /// is trimmed.
-    private func updateKeyboardSlack() {
-        guard contentHeight > 0, untrimmedHeight > 0 else { return }
-        let slack = max(0, untrimmedHeight - contentHeight)
-        if abs(slack - keyboardSlack) >= 0.5 { keyboardSlack = slack }
-    }
+    private var estimatedHeight: CGFloat { currentLimit == nil ? 340 : 404 }
 
     /// The category's tile, its name as the sheet title and the kind of limit
     /// as the blurb.
     private var header: some View {
         HStack(spacing: 14) {
-            IconTile(category: model.categoryInfo(named: category, type: .expense), size: 44)
+            if !textSize.isAccessibilitySize {
+                IconTile(category: model.categoryInfo(named: category, type: .expense), size: 44)
+            }
             VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
                 Text(category)
-                    .textStyle(.sheetTitle)
+                    .textStyle(Self.categoryTitle)
                     .foregroundStyle(BudgieColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Monthly spending limit")
                     .textStyle(.sheetBlurb)
                     .foregroundStyle(BudgieColor.textSecondary)

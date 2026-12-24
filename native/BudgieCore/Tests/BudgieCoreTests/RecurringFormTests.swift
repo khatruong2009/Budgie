@@ -21,6 +21,57 @@ struct RecurringFormTests {
             now: now, locale: locale ?? en)
     }
 
+    @Test("What posts on save includes today, skips old dates and retains the 31st anchor")
+    func impact() {
+        let start = calendar.date(2026, 1, 31)
+        let monthEnd = RecurringGenerator.dueSchedule(
+            start: start, pattern: .monthly, dayOfMonth: 31, now: calendar.date(2026, 2, 28), calendar: calendar)
+        #expect(monthEnd.dates == [start, calendar.date(2026, 2, 28)])
+        #expect(monthEnd.next == calendar.date(2026, 3, 31))
+        let today = RecurringGenerator.dueSchedule(
+            start: now.adding(days: 0), pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(today.dates == [now])
+        #expect(today.next == now.adding(days: 7))
+        let later = RecurringGenerator.dueSchedule(
+            start: today.next, pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(later.dates.isEmpty)
+        #expect(later.next == today.next)
+        let past = RecurringGenerator.dueSchedule(
+            start: now.adding(days: -98), pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(past.dates.count == 13)
+        #expect(past.dates.first == now.adding(days: -84))
+        #expect(past.next == today.next)
+    }
+
+    @Test("A malformed monthly day cannot stall preview, catch-up or resume")
+    func malformedMonthlyDay() {
+        let start = calendar.date(2026, 8, 28)
+        for day in [0, -1] {
+            let record = RecurringTemplate.make(
+                id: "bad", type: .expense, description: "Rent", amount: 20, category: "Housing",
+                pattern: .monthly, startDate: start, dayOfMonth: day, dayOfWeek: nil)
+            #expect(RecurringGenerator.dueSchedule(for: record, now: now, calendar: calendar) == nil)
+            let preview = RecurringGenerator.dueSchedule(
+                start: start, pattern: .monthly, dayOfMonth: day, now: now, calendar: calendar)
+            #expect(preview.dates.isEmpty)
+            #expect(preview.next == start)
+            #expect(RecurringGenerator.resumedCursor(of: record, now: now, calendar: calendar) == start)
+            #expect(RecurringForm.initialDayOfMonth(template: record, openedAt: now).day == start.day)
+        }
+    }
+
+    @Test("A new schedule also discloses other active schedules that will post now")
+    func existingSchedules() {
+        let existing = RecurringTemplate.make(
+            id: "rent", type: .expense, description: "Rent", amount: 1200, category: "Housing",
+            pattern: .monthly, startDate: calendar.date(2026, 8, 28), dayOfMonth: 28, dayOfWeek: nil)
+        let due = RecurringGenerator.dueSchedule(for: existing, now: now, calendar: calendar)
+        #expect(due?.dates == [calendar.date(2026, 8, 28), calendar.date(2026, 9, 28)])
+        #expect(RecurringGenerator.dueSchedule(for: existing.with(isActive: false), now: now, calendar: calendar) == nil)
+        let future = existing.with(nextOccurrence: now.adding(days: 1))
+        #expect(RecurringGenerator.dueSchedule(for: future, now: now, calendar: calendar) == nil)
+    }
+
     @Test("amount: Flutter's three messages; non-finite rejected; locale separator; untouched prefill kept exactly")
     func amount() {
         #expect(validate("").amountError == "Amount is required")

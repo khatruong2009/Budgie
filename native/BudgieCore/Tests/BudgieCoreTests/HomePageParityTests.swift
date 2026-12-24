@@ -9,6 +9,32 @@ private let homePageZones = ["America/New_York", "America/Santiago"]
 
 @Suite("Home page: hero, gauge, chips, safe to spend, budgets and recent activity copy match the Flutter page (Fixtures/home/tz)")
 struct HomePageParityTests {
+    @Test("The cutoff explanation counts later income and expenses, including month-end timestamps")
+    func exclusions() {
+        let calendar = DartCalendar(timeZone: newYorkZone)
+        let noon = calendar.date(2026, 9, 23, 12)
+        let midnight = calendar.startOfDay(noon)
+        let last = calendar.date(2026, 9, 30, 20)
+        let entries: [TransactionRecord] = [midnight, noon, last, calendar.date(2026, 10, 1)].enumerated().map { i, date in
+            .make(id: String(i), type: i == 1 ? .income : .expense, description: "Test", amount: 10, category: "General",
+                  date: date, now: noon)
+        }
+        func forecast(_ asOf: DartDateTime) -> SafeToSpendBreakdown {
+            SafeToSpend.calculate(transactions: entries, templates: [], budgetLimits: [], savingsGoals: [],
+                                  month: noon, asOf: asOf, wallClock: asOf, calendar: calendar)
+        }
+        let today = forecast(noon)
+        #expect(today.asOf == midnight)
+        #expect(today.actualExpenses == 10)
+        #expect(today.actualIncome == 0)
+        #expect(today.excludedCount == 2)
+        #expect(today.exclusionLabel == "2 later entries excluded")
+        #expect(today.cutoffLabel.hasSuffix("12:00\u{202F}AM"))
+        let past = forecast(calendar.date(2026, 10, 2))
+        #expect(past.actualIncome == 10)
+        #expect(past.exclusionLabel == "1 later entry excluded")
+    }
+
     /// Every text the real `SpendingPage` showed for each dataset, against
     /// the shared helpers (`HomeSummary`) that the Swift views render.
     @Test("page copy", arguments: homePageZones)

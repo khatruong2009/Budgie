@@ -1,10 +1,8 @@
 import BudgieCore
 import SwiftUI
 
-/// The voice recording sheet (`_VoiceRecordingSheet`,
-/// voice_recording_sheet.dart:261-514): LISTENING with the pulsing mic, the
-/// countdown and Stop; THINKING while the recording is transcribed and
-/// read; an error with Cancel and Try again. Records as soon as it appears.
+/// Every entry route lands on the same disclosure. Microphone permission,
+/// capture and sending are separate from showing or dismissing the sheet.
 ///
 /// It brings its own chrome, content-measured detent and dismissal lock
 /// (not dismissible while THINKING), so the host only swaps it for the
@@ -26,8 +24,10 @@ struct VoiceRecordingSheet: View {
 private struct VoiceSheetBody: View {
     let onCancel: () -> Void
 
+    @Environment(AppModel.self) private var model
     @State private var entry: VoiceEntryModel
     @State private var contentHeight: CGFloat = 0
+    @State private var transcriptRevealed = false
 
     init(model: AppModel, onDraft: @escaping (VoiceDraft) -> Void, onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
@@ -82,9 +82,9 @@ private struct VoiceSheetBody: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: entry.recordingStarts)
         .sensoryFeedback(.impact(weight: .light), trigger: entry.stops)
         .sensoryFeedback(.error, trigger: entry.errors)
-        .onAppear { entry.begin() }
         .onDisappear { entry.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            transcriptRevealed = false
             entry.appDidEnterBackground()
         }
         .onChange(of: entry.stage) { _, stage in announce(stage) }
@@ -110,10 +110,59 @@ private struct VoiceSheetBody: View {
     @ViewBuilder
     private var content: some View {
         switch entry.stage {
+        case .ready: introduction
         case .recording: recording
+        case .held: held
         case .processing: processing
         case .error(let kind, let message): error(kind: kind, message: message)
         }
+    }
+
+    private var introduction: some View {
+        VStack(spacing: Metrics.spacingM) {
+            Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(BudgieColor.accent)
+                .accessibilityHidden(true)
+            Text("Add by voice").textStyle(.sheetTitle).foregroundStyle(BudgieColor.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Text("When you send, OpenAI uses your recording, transcript, today’s date and your income and expense category names, including custom ones, to draft an entry. You review it before saving.")
+                .textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("voice.disclosure")
+            PillButton(title: "Start recording", symbol: "mic.fill", filled: true, minHeight: Metrics.pillButtonHeight) {
+                entry.begin()
+            }
+            .accessibilityIdentifier("voice.start")
+            PillButton(title: "Cancel", color: BudgieColor.textPrimary, minHeight: Metrics.pillButtonHeight) {
+                discard()
+            }
+            .accessibilityIdentifier("voice.cancel")
+        }
+    }
+
+    private var held: some View {
+        VStack(spacing: Metrics.spacingM) {
+            eyebrow("RECORDING STOPPED")
+            Text("Your recording is still on this device. Send it to OpenAI to draft your entry, or discard it.")
+                .textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            PillButton(title: "Send recording", symbol: "paperplane", filled: true, minHeight: Metrics.pillButtonHeight) {
+                entry.send()
+            }
+            .accessibilityIdentifier("voice.send")
+            discardButton
+        }
+    }
+
+    private func discard() {
+        entry.cancel()
+        onCancel()
+    }
+
+    private var discardButton: some View {
+        PillButton(title: "Discard", symbol: "trash", color: BudgieColor.danger, minHeight: Metrics.pillButtonHeight) {
+            discard()
+        }
+        .accessibilityIdentifier("voice.discard")
     }
 
     private var recording: some View {
@@ -128,9 +177,11 @@ private struct VoiceSheetBody: View {
                 .accessibilityAddTraits(.updatesFrequently)
                 .accessibilityIdentifier("voice.countdown")
             PillButton(
-                title: "Stop", symbol: "stop", filled: true, minHeight: Metrics.pillButtonHeight
-            ) { entry.stop() }
+                title: "Stop and send", symbol: "stop.fill", filled: true, minHeight: Metrics.pillButtonHeight
+            ) { entry.send() }
+            .disabled(!entry.isPulsing)
             .accessibilityIdentifier("voice.stop")
+            discardButton
         }
     }
 
@@ -163,27 +214,56 @@ private struct VoiceSheetBody: View {
                 .padding(.top, 20)
                 .accessibilityIdentifier("voice.message")
             if kind == .parseFailed, let transcript = entry.transcript {
-                Text("\"\(transcript)\"")
-                    .textStyle(Self.blurbText)
-                    .foregroundStyle(BudgieColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
-                    .accessibilityIdentifier("voice.transcript")
+                // A spoken amount can be part of free text. Keep the whole
+                // transcript out of the accessibility tree until requested.
+                let hidden = model.moneyFormatter.hideBalances
+                if hidden {
+                    Button(transcriptRevealed ? "Hide transcript" : "Show transcript") {
+                        transcriptRevealed.toggle()
+                    }
+                    .textStyle(.captionStrong)
+                    .foregroundStyle(BudgieColor.accent)
+                    .buttonStyle(InlineActionStyle())
+                    .padding(.top, Metrics.spacingS)
+                    .accessibilityIdentifier("voice.toggleTranscript")
+                }
+                if !hidden || transcriptRevealed {
+                    Text("\"\(transcript)\"")
+                        .textStyle(Self.blurbText)
+                        .foregroundStyle(BudgieColor.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("voice.transcript")
+                }
             }
+            Text(retryExplanation(kind))
+                .textStyle(.caption).foregroundStyle(BudgieColor.textSecondary)
+                .multilineTextAlignment(.center).padding(.top, Metrics.spacingS)
             // The sheet pattern: the main action as a full-width filled
             // pill, the secondary one outlined under it.
             VStack(spacing: 12) {
                 PillButton(
                     title: "Try again", filled: true, minHeight: Metrics.pillButtonHeight
-                ) { entry.tryAgain() }
+                ) {
+                    transcriptRevealed = false
+                    entry.tryAgain()
+                }
                 .accessibilityIdentifier("voice.tryAgain")
                 PillButton(
                     title: "Cancel", color: BudgieColor.textPrimary, minHeight: Metrics.pillButtonHeight
-                ) { onCancel() }
+                ) { discard() }
                 .accessibilityIdentifier("voice.cancel")
             }
             .padding(.top, Metrics.sectionGap)
+        }
+    }
+
+    private func retryExplanation(_ kind: VoiceEntryModel.ErrorKind) -> String {
+        switch kind {
+        case .noSpeech: "Try again starts a new recording."
+        case .transcribeFailed: "Try again resends this recording to OpenAI."
+        case .parseFailed: "Try again uses the same transcript and category names."
         }
     }
 
@@ -208,7 +288,9 @@ private struct VoiceSheetBody: View {
     /// 28, the two 52 pills 12 apart, bottom.
     private var estimatedHeight: CGFloat {
         switch entry.stage {
-        case .recording: 36 + 13 + 28 + 120 + 28 + 29 + 28 + 52 + Self.bottomPadding
+        case .ready: 420
+        case .held: 320
+        case .recording: 36 + 13 + 28 + 120 + 28 + 29 + 28 + 52 + 28 + 52 + Self.bottomPadding
         case .processing: 36 + 13 + 28 + 120 + 28 + 17 + Self.bottomPadding
         case .error(_, let message): 36 + 48 + 20 + CGFloat((message.count + 25) / 26) * 29 + 28 + 52 + 12 + 52 + Self.bottomPadding
         }
@@ -220,6 +302,8 @@ private struct VoiceSheetBody: View {
     /// button they were on, so say where they are.
     private func announce(_ stage: VoiceEntryModel.Stage) {
         switch stage {
+        case .ready: AccessibilityNotification.Announcement("Recording cancelled").post()
+        case .held: AccessibilityNotification.Announcement("Recording stopped. Send or discard.").post()
         case .recording: AccessibilityNotification.Announcement("Listening").post()
         case .processing: AccessibilityNotification.Announcement("Making sense of it").post()
         case .error(_, let message): AccessibilityNotification.Announcement(message).post()

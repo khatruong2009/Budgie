@@ -98,7 +98,10 @@ final class RecurringUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Amount is required"].exists, "typing clears the amount error")
         app.buttons["recurring.form.save"].tapSettled()
         XCTAssertTrue(app.staticTexts["Amount must be greater than 0"].waitForExistence(timeout: 5))
-        amount.replaceText(with: "900")
+        app.buttons["field.clearAmount"].tapSettled()
+        XCTAssertTrue(amount.waitUntil("value == nil OR value == '' OR value == '0.00'"), "the invalid zero was cleared")
+        amount.typeSettled("900")
+        XCTAssertEqual(amount.value as? String, "900")
         app.textFields["Description"].replaceText(with: rent)
         XCTAssertFalse(app.staticTexts["Description is required"].exists, "typing clears the description error")
         XCTAssertTrue(app.element("recurring.form.day").exists, "monthly shows the Day of Month wheel")
@@ -161,19 +164,27 @@ final class RecurringUITests: XCTestCase {
         XCTAssertTrue(summary(edited).label.contains("next occurrence \(rentNext)"), summary(edited).label)
 
         // "Make this recurring" turns the transaction form into the recurring
-        // form for the form's type, in the same sheet: Cancel closes all of
-        // it, also for a deep link's form (AddFormHost); Save adds the
-        // template and closes it.
+        // form for the form’s type. Back restores the unsaved fields.
         app.goToHomeRoot()
         XCUIDevice.shared.system.open(URL(string: "budgetapp://add-income")!)
         let openPrompt = springboard.buttons["Open"]
         if openPrompt.waitForExistence(timeout: 3) { openPrompt.tap() }
         XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 10))
+        app.textFields["Amount"].replaceText(with: "39.95")
+        app.textFields["Description"].replaceText(with: "Gym membership")
         app.buttons["Make this recurring"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
+        XCTAssertEqual(app.textFields["Description"].value as? String, "Gym membership")
+        XCTAssertTrue(app.element("recurring.form.impact").label.contains("1 income entry"))
+        app.buttons["Back"].firstMatch.tapSettled()
+        XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
+        XCTAssertEqual(app.textFields["Description"].value as? String, "Gym membership")
         app.buttons["Cancel"].firstMatch.tapSettled()
+        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForNonExistence(timeout: 10), "the deep link's sheet closed")
-        XCTAssertFalse(app.staticTexts["Add Income"].exists)
+        XCTAssertTrue(app.staticTexts["Add Income"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 5))
 
         app.buttons["Add transaction"].tapSettled()

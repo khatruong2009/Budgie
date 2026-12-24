@@ -27,7 +27,7 @@ final class TabsUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         amount.enterText("12.34")
         app.textFields["Description"].enterText(Self.description)
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.description)).firstMatch
                 .waitForExistence(timeout: 5))
@@ -55,7 +55,7 @@ final class TabsUITests: XCTestCase {
         XCTAssertTrue(twelve.waitForExistence(timeout: 5))
         twelve.tap()
         XCTAssertTrue(twelve.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(rangePill.value as? String, "12 months")
+        XCTAssertEqual(rangePill.value as? String, "Up to 12 active months")
 
         // SEE ALL: search filters the rows.
         let seeAll = app.buttons["See all transactions"].firstMatch

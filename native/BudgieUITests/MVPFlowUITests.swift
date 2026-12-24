@@ -35,15 +35,15 @@ final class MVPFlowUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         amount.enterText("12.34")
         app.textFields["Description"].enterText("UI test coffee")
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         // Home's Recent activity shows it, and the row opens its edit form.
         let recent = app.buttons.containing(NSPredicate(format: "label CONTAINS 'UI test coffee'")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
         recent.tapSettled()
-        XCTAssertTrue(app.buttons["Update"].waitForExistence(timeout: 5), "Recent activity row opens the edit form")
+        XCTAssertTrue(app.buttons["form.update"].waitForExistence(timeout: 5), "Recent activity row opens the edit form")
         XCTAssertEqual(app.textFields["Amount"].value as? String, "12.34")
         app.buttons["Cancel"].firstMatch.tapSettled()
-        XCTAssertTrue(app.buttons["Update"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["form.update"].waitForNonExistence(timeout: 5))
 
         // Edit it from the full list (SEE ALL).
         app.buttons["See all transactions"].firstMatch.tap()
@@ -56,7 +56,7 @@ final class MVPFlowUITests: XCTestCase {
         clear(editAmount)
         editAmount.typeSettled("20")
         XCTAssertEqual(editAmount.value as? String, "20")
-        app.buttons["Update"].tapSettled()
+        app.buttons["form.update"].tapSettled()
         XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS '20.00'")).firstMatch.waitForExistence(timeout: 5))
 
         // Add a recurring template and pause it (Settings > Recurring).
@@ -91,7 +91,7 @@ final class MVPFlowUITests: XCTestCase {
         app.buttons["Income"].firstMatch.tapSettled()
         app.textFields["Amount"].enterText("5")
         app.textFields["Description"].enterText("To delete")
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         app.buttons["See all transactions"].firstMatch.tap()
         let doomed = app.buttons.containing(NSPredicate(format: "label CONTAINS 'To delete'")).firstMatch
         XCTAssertTrue(doomed.waitForExistence(timeout: 5))

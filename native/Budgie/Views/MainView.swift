@@ -59,6 +59,14 @@ struct MainView: View {
         _ page: Tab, _ title: String, _ symbol: String, @ViewBuilder _ content: () -> Content
     ) -> some View {
         NavigationStack { content() }
+            // Keep amounts and chart labels from showing through the
+            // system tab bar while the page scrolls underneath it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 1)
+                    .background(BudgieColor.background.ignoresSafeArea(edges: .bottom))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             // Inside the tab, so the toast clears the bar on any edge.
             .toastClearance(isActive: tab == page)
             .tabItem { Label(title, systemImage: symbol) }
@@ -76,6 +84,7 @@ struct MainView: View {
         .tint(BudgieColor.accent)
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: tab) { _, _ in
+            model.dismissReceipt()
             // The main thread's work for the switch: the interval ends once
             // the update transaction that changed the tab has finished.
             DispatchQueue.main.async {
@@ -97,12 +106,18 @@ struct MainView: View {
 struct UnsavedChangesBanner: View {
     @Environment(AppModel.self) private var model
     @State private var retrying = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    private let message = "Some changes are not saved to this device yet."
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "icloud.slash").font(.system(size: 17, weight: .semibold)).accessibilityHidden(true)
-            Text("Some changes are not saved to this device yet.")
+            if !textSize.isAccessibilitySize {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 17, weight: .semibold)).accessibilityHidden(true)
+            }
+            Text(textSize.isAccessibilitySize ? "Unsaved changes" : message)
                 .textStyle(.caption)
+                .accessibilityLabel(message)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 retrying = true
@@ -111,16 +126,21 @@ struct UnsavedChangesBanner: View {
                     retrying = false
                 }
             } label: {
-                Text(retrying ? "Retrying…" : "Retry")
+                Text("Retry")
                     .textStyle(.labelSmall)
-                    .tapArea(horizontal: 8, vertical: 12)
+                    .fixedSize()
+                    .frame(minWidth: Metrics.touchTarget, minHeight: Metrics.touchTarget)
+                    .opacity(retrying ? 0 : 1)
+                    .overlay { if retrying { ProgressView().tint(.white) } }
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(retrying ? "Retrying" : "Retry")
             .disabled(retrying)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, Metrics.spacingM)
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.spacingXS)
         .background(BudgieColor.expenseFixed.ignoresSafeArea(edges: .top))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }

@@ -10,8 +10,10 @@ enum AppIdentifiers {
 /// What the Add sheet should open with (quick actions, deep links, widget).
 /// `.voice` opens the recording sheet, which continues into the add form
 /// with what was said (`VoiceDraft`).
-enum AddRoute: Equatable, Sendable, Identifiable {
+enum AddRoute: Hashable, Sendable, Identifiable {
     case expense, income, voice
+    /// Only the in-app receipt can create this route, never a URL or shortcut.
+    case review(TransactionRecord)
     var id: Self { self }
 }
 

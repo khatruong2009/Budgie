@@ -155,7 +155,7 @@ final class CategoriesUITests: XCTestCase {
         amount.typeSettled("4.5")
         app.textFields["Description"].enterText(description)
         app.chooseCategory(name)
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         let transaction = app.labelled(exactly: description)
         XCTAssertTrue(transaction.waitForExistence(timeout: 10))
         XCTAssertTrue(value(of: transaction).contains(name), "row shows \(name)")

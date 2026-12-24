@@ -6,18 +6,22 @@ extension AppModel {
 
     @discardableResult
     func addTransaction(
-        type: TransactionType, description: String, amount: Double, category: String, date: DartDateTime, tagIds: [String] = []
+        type: TransactionType, description: String, amount: Double, category: String, date: DartDateTime, tagIds: [String] = [],
+        onVerified: ((String) -> Void)? = nil
     ) async -> Bool {
         guard amount.isFinite else { return false }
-        return await mutate(
+        let id = newID()
+        let saved = await mutate(
             [Section.transactions],
             { data in
                 _ = data.addTransaction(
                     type: type, description: description, amount: amount, category: category, date: date, tagIds: tagIds,
-                    id: newID(), now: now)
+                    id: id, now: now)
                 return true
             },
             after: transactionsChanged)
+        if saved { onVerified?(id) }
+        return saved
     }
 
     /// `.rejected` (nothing changed or written, no save-failed toast) for a

@@ -37,6 +37,18 @@ struct FlowStateTests {
         #expect(filter.signature == "a|all|null|null|null|null|5.0|null")
     }
 
+    @Test("A change between canonically equivalent searches resets the visible page")
+    func unicodeSearch() {
+        var filter = TransactionFilter()
+        var pages = FilterPagination()
+        filter.searchText = "caf\u{e9}"
+        pages.sync(filter)
+        pages.loadMore()
+        filter.searchText = "cafe\u{301}"
+        pages.sync(filter)
+        #expect(pages.visibleCount == TransactionFilter.pageSize)
+    }
+
     @Test("date picks keep From <= To like the Flutter picker")
     func picks() {
         var filter = TransactionFilter()

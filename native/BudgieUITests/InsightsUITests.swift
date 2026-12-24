@@ -45,7 +45,7 @@ final class InsightsUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         amount.enterText("7")
         app.textFields["Description"].enterText(description)
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         XCTAssertTrue(amount.waitForNonExistence(timeout: 10), "form closed")
     }
 
@@ -80,6 +80,8 @@ final class InsightsUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["flow.insights"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Insights"].exists)
         XCTAssertTrue(app.staticTexts["Calculated privately on this device \u{B7} Not financial advice"].exists)
+        XCTAssertEqual(cards.count, 1, "the top insight is visible first")
+        app.buttons["flow.insights.expand"].tapSettled()
         for description in descriptions {
             XCTAssertTrue(card(description).waitForExistence(timeout: 5), description)
         }

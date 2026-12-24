@@ -93,12 +93,10 @@ final class AppLockWindow {
         sync()
     }
 
-    /// Nothing is covered when the lock is off, nor while Settings' enable
-    /// prompt (Face ID / passcode, which makes the scene inactive) is up: the
-    /// lock is not on yet then, and is not retro-fitted with a cover when it
-    /// turns on under the prompt, since the decision is made here, at resign.
+    /// Both privacy choices protect the app-switcher snapshot. Hide
+    /// balances alone never triggers authentication or changes the timeout.
     private func raiseCover() {
-        guard model.appLockEnabled else { return }
+        guard model.appLockEnabled || model.data?.appSettings.hideBalances == true else { return }
         // A focused field's keyboard and QuickType bar live in windows above
         // this one and can show typed text in the snapshot: end editing first.
         // The fields keep their text; only the focus goes.
@@ -111,7 +109,7 @@ final class AppLockWindow {
         let locked = model.isLocked
         // While locked, VoiceOver reaches only the lock screen: the whole
         // app window (tabs, tour, any sheet or over-full-screen host) is out.
-        mainWindow.accessibilityElementsHidden = locked
+        mainWindow.accessibilityElementsHidden = locked || showsPrivacyCover
         window.rootViewController?.view.backgroundColor = UIColor(BudgieColor.background)
         window.isHidden = !(locked || showsPrivacyCover)
         guard !window.isHidden else { return }

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The Goals tab end to end on a fresh install: the empty state, adding a
-/// goal, finishing it with Add money's "Finish goal" (the celebration
+/// goal, finishing it with Record savings's "Finish goal" (the celebration
 /// plays), renaming it from the actions sheet and deleting it again.
 @MainActor
 final class GoalsUITests: XCTestCase {
@@ -55,14 +55,14 @@ final class GoalsUITests: XCTestCase {
         let addMoney = app.buttons["goals.card.addMoney"]
         XCTAssertTrue(addMoney.waitForExistence(timeout: 5))
 
-        // Add money: "Finish goal" fills the remainder; the goal completes.
+        // Record savings: "Finish goal" fills the remainder; the goal completes.
         addMoney.tap()
         let finish = app.buttons["goals.allocate.chip.finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         finish.tapSettled()
         app.buttons["goals.allocate.submit"].tapSettled()
         XCTAssertTrue(waitForTransient(app.element("goals.celebration"), timeout: 2), "celebration shown")
-        XCTAssertTrue(addMoney.waitForNonExistence(timeout: 5), "a complete goal has no Add money")
+        XCTAssertTrue(addMoney.waitForNonExistence(timeout: 5), "a complete goal has no Record savings")
 
         // Rename it from the actions sheet.
         let more = app.buttons["goals.card.more"]
@@ -88,6 +88,9 @@ final class GoalsUITests: XCTestCase {
         delete.tap()
         let confirm = app.buttons["goals.delete.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let cancel = app.buttons["goals.delete.cancel"]
+        XCTAssertTrue(cancel.isHittable && confirm.isHittable)
+        XCTAssertFalse(confirm.frame.intersects(cancel.frame), "Delete must not include the Cancel button")
         confirm.tap()
         XCTAssertTrue(app.element("goals.empty").waitForExistence(timeout: 5))
     }

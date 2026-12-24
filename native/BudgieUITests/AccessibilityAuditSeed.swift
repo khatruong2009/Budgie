@@ -41,8 +41,7 @@ extension AccessibilityAuditUITests {
 
         // An account.
         app.goToTabRoot("Worth", marker: "worth.add")
-        let emptyAdd = app.buttons["worth.empty.add"]
-        (emptyAdd.waitForExistence(timeout: 2) ? emptyAdd : app.buttons["worth.add"]).tapSettled()
+        app.buttons["worth.add"].tapSettled()
         if expect(app.element("worth.editor"), "the account editor") {
             app.textFields["Account name"].enterText(asset)
             app.textFields["Asset balance"].enterText("1500")
@@ -69,13 +68,24 @@ extension AccessibilityAuditUITests {
         // left over from the one before cannot get in its way.
         // Goal.
         app.goToTabRoot("Goals", marker: "goals.fab")
-        while app.buttons["goals.card.more"].waitForExistence(timeout: 2) {
-            app.buttons["goals.card.more"].firstMatch.tapSettled()
+        let cards = app.descendants(matching: .any).matching(identifier: "goals.card")
+        let actions = app.buttons.matching(identifier: "goals.card.more")
+        let goalLabel = "\(goal), "
+        if cards.firstMatch.waitForExistence(timeout: 2),
+           let index = cards.allElementsBoundByIndex.firstIndex(where: { $0.label.hasPrefix(goalLabel) }),
+           index < actions.count {
+            actions.element(boundBy: index).tapSettled()
             app.buttons["goals.actions.delete"].tapSettled()
             let confirm = app.buttons["goals.delete.confirm"]
-            if !confirm.waitForExistence(timeout: 5) { break }
-            confirm.tapSettled()
-            _ = confirm.waitForNonExistence(timeout: 5)
+            let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", goal)).firstMatch
+            if confirm.waitForExistence(timeout: 5), message.exists {
+                confirm.tapSettled()
+                XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "The sample goal confirmation closed")
+                let remaining = cards.matching(NSPredicate(format: "label BEGINSWITH %@", goalLabel)).firstMatch
+                XCTAssertTrue(remaining.waitForNonExistence(timeout: 5), "The sample goal was removed")
+            } else {
+                XCTFail("Unable to identify the sample goal in its delete confirmation")
+            }
         }
 
         // Account.
@@ -83,12 +93,12 @@ extension AccessibilityAuditUITests {
         app.goToTabRoot("Worth", marker: "worth.add")
         for toggle in ["worth.toggle.assets", "worth.toggle.liabilities"] {
             guard app.buttons[toggle].waitForExistence(timeout: 2) else { continue }
+            app.revealAboveTabBar(app.buttons[toggle])
             app.buttons[toggle].tapSettled()
             let row = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH 'worth.account.' AND identifier CONTAINS %@", suffix)).firstMatch
-            while row.waitForExistence(timeout: 2) {
-                let tabBar = app.tabBars.firstMatch
-                for _ in 0..<3 where row.frame.maxY > tabBar.frame.minY { app.swipeUp() }
+            if row.waitForExistence(timeout: 2) {
+                app.revealAboveTabBar(row)
                 row.press(forDuration: 1.0)
                 let delete = app.buttons["Delete Account"]
                 guard delete.waitForExistence(timeout: 5) else { break }
@@ -96,7 +106,8 @@ extension AccessibilityAuditUITests {
                 let confirm = app.alerts["Delete account?"].buttons["Delete"]
                 if confirm.waitForExistence(timeout: 5) {
                     confirm.tap()
-                    _ = confirm.waitForNonExistence(timeout: 5)
+                    XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+                    XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The sample account was removed")
                 }
             }
         }
@@ -111,6 +122,7 @@ extension AccessibilityAuditUITests {
             let remove = app.buttons["budgets.limit.remove"]
             if remove.waitForExistence(timeout: 10) {
                 remove.tapSettled()
+                app.alerts.buttons["Remove limit"].tapSettled()
                 _ = budgetRow.waitForNonExistence(timeout: 10)
             }
         }

@@ -16,7 +16,22 @@ struct Toast: Identifiable, Equatable {
         /// `onInverseSurface` text (dark in light mode, light in dark mode).
         case neutral
     }
-    enum Action: Equatable { case retrySaves }
+    enum Action: Equatable {
+        case retrySaves
+        case review(String)
+    }
+
+    var isReceipt: Bool {
+        if case .review = action { return true }
+        return false
+    }
+
+    static func added(id: String, description: String, hidden: Bool) -> Toast {
+        let message = hidden || description == "Transaction" ? "Transaction added" : "Added · \(description)"
+        // Includes the outgoing keyboard and sheet transition. Leave a
+        // readable interval in which View is stationary and actionable.
+        return Toast(message: message, style: .neutral, action: .review(id), duration: 5)
+    }
 
     let id = UUID()
     var message: String
@@ -42,7 +57,7 @@ struct Toast: Identifiable, Equatable {
     /// green in Flutter, the delete included.
     static var goalAdded: Toast { Toast(message: "Savings goal added") }
     static var goalUpdated: Toast { Toast(message: "Savings goal updated") }
-    static var allocationAdded: Toast { Toast(message: "Allocation added") }
+    static var allocationAdded: Toast { Toast(message: "Savings recorded") }
     static var goalDeleted: Toast { Toast(message: "Savings goal deleted") }
 
     /// Recurring page (recurring_transactions_page.dart:133-139, 158-165),

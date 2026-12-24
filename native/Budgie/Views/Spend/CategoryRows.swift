@@ -8,7 +8,7 @@ import SwiftUI
 struct SpendListRow: View {
     enum Kind {
         case record(CategoryBreakdown.Record, symbol: String, highlighted: Bool)
-        case tail(CategoryBreakdown.Tail)
+        case tail(CategoryBreakdown.Tail, total: Double)
         case collapse
     }
 
@@ -21,8 +21,8 @@ struct SpendListRow: View {
             switch kind {
             case .record(let record, let symbol, let highlighted):
                 CategoryRow(record: record, symbol: symbol, highlighted: highlighted, formatter: formatter)
-            case .tail(let tail):
-                TailRow(tail: tail, formatter: formatter)
+            case .tail(let tail, let total):
+                TailRow(tail: tail, total: total, formatter: formatter)
             case .collapse:
                 CollapseRow()
             }
@@ -40,12 +40,24 @@ struct SpendListRow: View {
     }
 }
 
-/// `_buildCategoryRow` (category_page.dart:286-387) as a list row
-/// (REDESIGN_PLAN 4.7): tile in the rank colour, name over "N transactions
-/// · P%" (plus the limit note), the whole-unit amount, then a 6pt bar
-/// against the largest category, under the text. The selected slice's row
-/// (ranks 0...5) takes its colour at 10% (Flutter: 14% dark, 8% light),
-/// fading in over 200 ms.
+/// The ranked palette and Flutter barFraction remain unchanged in the data.
+/// The visible track and label both describe a share of the month's expenses.
+enum SpendRowCopy {
+    static func share(_ percentage: Double) -> String {
+        "\(DartFixed.toStringAsFixed(percentage, 1))% of spending"
+    }
+
+    static func limitStatus(spent: Double, limit: Double?, formatter: MoneyFormatter, includeLimit: Bool = true) -> String {
+        guard let limit, limit > 0 else { return "No limit" }
+        let suffix = includeLimit ? " of \(formatter.format(limit))" : ""
+        if spent == limit { return "At limit" + (includeLimit ? " · \(formatter.format(limit))" : "") }
+        if spent > limit {
+            return "\(formatter.format(spent - limit)) over" + (includeLimit ? " \(formatter.format(limit)) limit" : "")
+        }
+        return "\(formatter.format(limit - spent)) left" + suffix
+    }
+}
+
 private struct CategoryRow: View {
     let record: CategoryBreakdown.Record
     let symbol: String
@@ -54,11 +66,12 @@ private struct CategoryRow: View {
 
     var body: some View {
         let color = record.palette.color
-        let amount = formatter.format(record.amount, decimalDigits: 0)
-        let subtitle = record.subtitle(money: formatter)
+        let amount = formatter.format(record.amount)
+        let subtitle = "\(record.count) transaction\(record.count == 1 ? "" : "s") · \(SpendRowCopy.share(record.percentage))"
+        let status = SpendRowCopy.limitStatus(spent: record.amount, limit: record.budgetLimit, formatter: formatter)
         SpendRowLine(
             tile: IconTile(symbol: symbol, color: color), title: record.name, subtitle: subtitle, amount: amount,
-            barFraction: record.barFraction, barColor: color)
+            barFraction: record.percentage / 100, barColor: color, note: status, over: record.isOverLimit)
         .padding(.vertical, 12)
         .padding(.horizontal, 10)
         .background(
@@ -69,7 +82,7 @@ private struct CategoryRow: View {
         .padding(Metrics.spacingXXS)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(record.name), \(amount), \(subtitle)")
+        .accessibilityLabel("\(record.name), \(amount), \(subtitle), \(status)")
         .accessibilityHint("Shows this category's transactions")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
@@ -80,19 +93,22 @@ private struct CategoryRow: View {
 /// text.
 private struct TailRow: View {
     let tail: CategoryBreakdown.Tail
+    let total: Double
     let formatter: MoneyFormatter
 
     var body: some View {
-        let amount = formatter.format(tail.total, decimalDigits: 0)
+        let amount = formatter.format(tail.total)
+        let proportion = total > 0 ? tail.total / total : 0
+        let share = SpendRowCopy.share(proportion * 100)
         SpendRowLine(
             tile: IconTile(symbol: "ellipsis", color: BudgieColor.textSecondary, background: BudgieColor.hairline),
-            title: tail.title, subtitle: tail.subtitle, amount: amount, barFraction: tail.barFraction,
-            barColor: BudgieColor.trackSecondary)
+            title: tail.title, subtitle: share, amount: amount, barFraction: proportion,
+            barColor: BudgieColor.textSecondary, note: tail.subtitle, expands: true)
         .padding(.vertical, 14)
         .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(tail.title), \(amount), \(tail.subtitle)")
+        .accessibilityLabel("\(tail.title), \(amount), \(share), \(tail.subtitle)")
         .accessibilityHint("Shows every category")
     }
 }
@@ -114,9 +130,7 @@ private struct CollapseRow: View {
     }
 }
 
-/// The shared row body: the top line (Home's Recent activity rows) of the
-/// 40pt tile, 12, title over subtitle (one line each), 8, the amount at its
-/// full width in `amountSmall`; then a 6pt bar under the text.
+/// Move the amount onto its own line before either value truncates.
 private struct SpendRowLine: View {
     let tile: IconTile
     let title: String
@@ -125,41 +139,41 @@ private struct SpendRowLine: View {
     let barFraction: Double
     let barColor: Color
 
+    var note: String
+    var over = false
+    var expands = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            line
-            // The bar lines up with the text: the tile and its gap (the
-            // Spend mockup).
-            GlowProgressBar(value: barFraction, height: 6, color: barColor)
-                .padding(.leading, 40 + 12)
-                .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: 12) {
+            if !typeSize.isAccessibilitySize { tile }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    RowOrColumn(rowSpacing: 6, columnSpacing: 3, spreads: true) {
+                        name
+                        value
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: expands ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(BudgieColor.textSecondary)
+                        .accessibilityHidden(true)
+                }
+                Text(subtitle).textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
+                GlowProgressBar(value: barFraction, height: 6, color: barColor).accessibilityHidden(true)
+                Text(note).textStyle(over ? .noteStrong : .note)
+                    .foregroundStyle(over ? BudgieColor.danger : BudgieColor.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .multilineTextAlignment(.leading)
     }
 
-    private var line: some View {
-        HStack(spacing: 0) {
-            tile
-            VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
-                Text(title)
-                    .textStyle(.rowTitle)
-                    .foregroundStyle(BudgieColor.textPrimary)
-                    .singleLine()
-                Text(subtitle)
-                    .textStyle(.rowSubtitle)
-                    .foregroundStyle(BudgieColor.textSecondary)
-                    .singleLine()
-            }
-            .frame(minWidth: 56, maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 12)
-            .padding(.trailing, Metrics.spacingS)
-            // First pick of the row's width, so an ordinary amount is never
-            // cut; one wider than the row truncates instead of widening the
-            // page (Flutter overflows the screen there).
-            Text(amount)
-                .textStyle(.amountSmall)
-                .foregroundStyle(BudgieColor.textPrimary)
-                .lineLimit(1)
-                .layoutPriority(1)
-        }
+    private var name: some View {
+        CategoryTitle(name: title)
+    }
+
+    private var value: some View {
+        Text(amount).textStyle(.sheetRowValue).foregroundStyle(BudgieColor.textPrimary).moneyLine()
     }
 }

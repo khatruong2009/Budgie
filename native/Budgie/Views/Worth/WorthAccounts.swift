@@ -47,6 +47,7 @@ struct AccountsToggle: View {
 struct WorthAccountsList: View {
     let entries: [NetWorthEntryRecord]
     let month: DartDateTime
+    let calendar: DartCalendar
     let isAssetsTab: Bool
     let formatter: MoneyFormatter
     let rowStats: (NetWorthEntryRecord) -> NetWorthAccountRowStats
@@ -70,7 +71,8 @@ struct WorthAccountsList: View {
             // value its slot showed before (tab or month switch).
             GlowListCard(rows: entries.map { entry in
                 AccountRow(
-                    entry: entry, stats: rowStats(entry), isAssetsTab: isAssetsTab, formatter: formatter,
+                    entry: entry, stats: rowStats(entry),
+                    updated: entry.latestSnapshot(through: calendar.endOfNetWorthMonth(month))?.recordedAt, isAssetsTab: isAssetsTab, formatter: formatter,
                     onViewHistory: { onViewHistory(entry) }, onEdit: { onEdit(entry) }, onDelete: { onDelete(entry) })
             })
         }
@@ -83,62 +85,99 @@ struct WorthAccountsList: View {
 struct AccountRow: View {
     let entry: NetWorthEntryRecord
     let stats: NetWorthAccountRowStats
+    let updated: DartDateTime?
     let isAssetsTab: Bool
     let formatter: MoneyFormatter
     let onViewHistory: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
 
-    var body: some View {
-        let tint = entry.type.tint
-        let changeColor = stats.changeIsFavorable.map { $0 ? BudgieColor.income : BudgieColor.danger } ?? BudgieColor.textTertiary
-        let amount = formatter.formatSigned(stats.amount, decimalDigits: 0)
-        let share = NetWorthText.rowShare(stats.share, isAssetsTab: isAssetsTab)
-        let change = NetWorthText.rowChange(stats.percentChange)
-        let shape = RoundedRectangle(cornerRadius: Metrics.radiusL, style: .continuous)
-        HapticButton(action: onEdit) {
-            VStack(spacing: 10) {
-                HStack(spacing: 0) {
-                    IconTile(symbol: NetWorthAccountIcon(name: entry.name, type: entry.type).symbol, color: tint, size: 44)
-                    VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
-                        Text(entry.name)
-                            .textStyle(.rowTitle)
-                            .foregroundStyle(BudgieColor.textPrimary)
-                            .singleLine()
-                        Text(share)
-                            .textStyle(.rowSubtitle)
-                            .foregroundStyle(BudgieColor.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 12)
-                    VStack(alignment: .trailing, spacing: Metrics.spacingXXS) {
-                        Text(amount).textStyle(.amount).foregroundStyle(BudgieColor.textPrimary)
-                        Text(change).textStyle(.badge).foregroundStyle(changeColor)
-                    }
-                    .padding(.leading, Metrics.spacingS)
-                }
-                GlowProgressBar(value: stats.share, height: 6, color: tint)
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var amount: String { formatter.formatSigned(stats.amount) }
+    private var share: String { NetWorthText.rowShare(stats.share, isAssetsTab: isAssetsTab) }
+    private var change: String { NetWorthText.rowChange(stats.percentChange) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Metrics.radiusL, style: .continuous) }
+
+    private var balance: some View {
+        let color = stats.changeIsFavorable.map { $0 ? BudgieColor.income : BudgieColor.danger } ?? BudgieColor.textTertiary
+        return VStack(alignment: .trailing, spacing: Metrics.spacingXXS) {
+            Text(amount).textStyle(.amount).foregroundStyle(BudgieColor.textPrimary)
+                .moneyLine()
+            Text(change).textStyle(.badge).foregroundStyle(color)
+        }
+    }
+
+    private var name: some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: NetWorthAccountIcon(name: entry.name, type: entry.type).symbol, color: entry.type.tint, size: 44)
+            VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
+                Text(entry.name).textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                Text(share).textStyle(.rowSubtitle).foregroundStyle(BudgieColor.textSecondary)
             }
-            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var rowContent: some View {
+        let layout = textSize >= .xxLarge || amount.count > 11
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(spacing: 10) {
+            layout {
+                name
+                balance
+            }
+            GlowProgressBar(value: stats.share, height: 6, color: entry.type.tint)
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+        .padding(.horizontal, 12)
+        .background(BudgieColor.card, in: shape)
+        .contentShape(shape)
+    }
+
+    @ViewBuilder private var menuActions: some View {
+        Button("Edit Balance", systemImage: "pencil", action: onEdit)
+        Button("View History", systemImage: "chart.bar", action: onViewHistory)
+        Button("Delete Account", systemImage: "trash", role: .destructive, action: onDelete)
+    }
+
+    private var editButton: some View {
+        HapticButton(action: onEdit) { rowContent }
+            .buttonStyle(.plain)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu { menuActions }
+    }
+
+    var body: some View {
+        let spokenChange = stats.percentChange == nil ? "no earlier balance" : "change \(change)"
+        VStack(spacing: 0) {
+            editButton
+                .accessibilityLabel("\(entry.name), \(amount)")
+                .accessibilityValue("\(share), \(spokenChange)")
+                .accessibilityHint("Edits the balance")
+                .accessibilityAction(named: "View History", onViewHistory)
+                .accessibilityAction(named: "Delete Account", onDelete)
+                .accessibilityIdentifier("worth.account.\(entry.name)")
+            RowOrColumn(spreads: true) {
+                if let updated {
+                    Text("Updated \(DartDateFormat.yMMMd(updated))")
+                        .textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
+                }
+                Button(action: onViewHistory) {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                        .textStyle(.textLink).foregroundStyle(BudgieColor.accent)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("History for \(entry.name)")
+                .accessibilityIdentifier("worth.history.open.\(entry.name)")
+            }
             .padding(.horizontal, 12)
-            // The card's own fill, so the context menu lifts an opaque row.
-            .background(BudgieColor.card, in: shape)
-            .contentShape(shape)
+            .padding(.bottom, 4)
         }
-        .buttonStyle(.plain)
-        .contentShape(.contextMenuPreview, shape)
-        .contextMenu {
-            Button("Edit Balance", systemImage: "pencil", action: onEdit)
-            Button("View History", systemImage: "chart.bar", action: onViewHistory)
-            Button("Delete Account", systemImage: "trash", role: .destructive, action: onDelete)
-        }
-        .accessibilityLabel("\(entry.name), \(amount)")
-        .accessibilityValue(
-            "\(share), \(stats.percentChange == nil ? "no earlier balance" : "change \(change)")")
-        .accessibilityHint("Edits the balance")
-        .accessibilityAction(named: "View History", onViewHistory)
-        .accessibilityAction(named: "Delete Account", onDelete)
-        .accessibilityIdentifier("worth.account.\(entry.name)")
     }
 }
 

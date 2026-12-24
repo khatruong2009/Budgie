@@ -11,6 +11,7 @@ import SwiftUI
 /// Data diagnostics and Licences.
 struct SettingsView: View {
     @Environment(AppModel.self) var model
+    var importsOnly = false
 
     @State private var destination: Destination?
     @State private var choice: Choice?
@@ -31,14 +32,18 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             if let data = model.data {
-                content(data)
+                if importsOnly {
+                    importOptions(data)
+                } else {
+                    content(data)
+                }
             }
         }
         .background(BudgieColor.background)
         // The system title names the screen (VoiceOver, the back button of
         // pushed pages) but is not drawn: the 26pt title sits at the
         // leading edge instead.
-        .navigationTitle("Settings")
+        .navigationTitle(importsOnly ? "Import" : "Settings")
         .budgieInlineBar()
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -47,7 +52,7 @@ struct SettingsView: View {
             SettingsBarTitle {
                 // Capped so the largest text sizes cannot push it past the
                 // bar or into the back button.
-                Text("Settings")
+                Text(importsOnly ? "Import" : "Settings")
                     .textStyle(.pageTitle)
                     .foregroundStyle(BudgieColor.textPrimary)
                     .fixedSize()
@@ -76,6 +81,17 @@ struct SettingsView: View {
 
     // MARK: - Page
 
+    private func importOptions(_ data: FinancialData) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.spacingM) {
+            Text("Import transactions from a CSV, or restore a complete Budgie backup. You’ll review the file before making changes.")
+                .textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                .padding(.horizontal, Metrics.pageHorizontal)
+            section("Choose a file", rows: [csvSampleRow, importCSVRow, importBackupRow])
+        }
+        .padding(.vertical, Metrics.spacingL)
+        .budgieContentColumn()
+    }
+
     private func content(_ data: FinancialData) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsBrandCard()
@@ -102,9 +118,15 @@ struct SettingsView: View {
             )),
             AnyView(SettingsRow(
                 symbol: "sparkles", color: BudgieColor.info, title: "Tags & rules",
-                subtitle: "\(data.tags.count) tags · \(data.rules.count) rules",
+                subtitle: Self.tagRuleCounts(tags: data.tags.count, rules: data.rules.count),
                 identifier: "settings.tagsRules",
                 action: { destination = .tagsAndRules }
+            )),
+            AnyView(SettingsRow(
+                symbol: "repeat", color: BudgieColor.accent, title: "Recurring transactions",
+                subtitle: recurringSubtitle(data.templates.filter(\.isActive)),
+                identifier: "settings.recurring",
+                action: { destination = .recurring }
             )),
             AnyView(SettingsRow(
                 symbol: "banknote", color: BudgieColor.income, title: "Currency",
@@ -139,12 +161,44 @@ struct SettingsView: View {
         }
         rows.append(AnyView(SettingsToggleRow(
             symbol: "eye.slash", color: BudgieColor.warning, title: "Hide balances",
-            subtitle: "Mask amounts throughout the app", isOn: hideBinding, identifier: "settings.hideBalances")))
+            subtitle: "Hide amounts in summaries, lists and widgets. Editors ask before showing saved amounts. Exports include values.", isOn: hideBinding, identifier: "settings.hideBalances")))
         return rows
     }
 
-    /// Recurring is never disabled; the other four are while any of them
-    /// runs (Flutter's `_dataBusy`), the running one with its spinner.
+    static func tagRuleCounts(tags: Int, rules: Int) -> String {
+        "\(tags) tag\(tags == 1 ? "" : "s") · \(rules) rule\(rules == 1 ? "" : "s")"
+    }
+
+    private var csvSampleRow: AnyView {
+        AnyView(SettingsRow(
+            symbol: "tablecells", color: BudgieColor.info, title: "CSV format and sample",
+            subtitle: "See the five columns in order and save an example",
+            identifier: "settings.csvSample",
+            action: dataTask == nil ? { choice = .csvSample } : nil
+        ))
+    }
+
+    private var importCSVRow: AnyView {
+        AnyView(SettingsRow(
+            symbol: "arrow.up.to.line", color: BudgieColor.info, iconSize: SettingsGlyph.small,
+            title: "Import from CSV", subtitle: "Add transactions from a five-column .csv file",
+            busy: dataTask == .importCSV, busyLabel: DataTask.importCSV.busyLabel,
+            identifier: "settings.importCSV",
+            action: dataTask == nil ? { pickFile(.csv) } : nil
+        ))
+    }
+
+    private var importBackupRow: AnyView {
+        AnyView(SettingsRow(
+            symbol: "arrow.counterclockwise.circle", color: BudgieColor.danger,
+            title: "Restore backup", subtitle: "Replaces current data with a Budgie .json backup",
+            busy: dataTask == .importBackup, busyLabel: DataTask.importBackup.busyLabel,
+            identifier: "settings.importBackup",
+            action: dataTask == nil ? { pickFile(.backup) } : nil
+        ))
+    }
+
+    /// Only one file operation may run at a time.
     private func dataRows(_ data: FinancialData) -> [AnyView] {
         // What the export writes (Flutter `transactions.length`), current
         // as soon as a row is added (the ledger index rebuilds later).
@@ -152,39 +206,22 @@ struct SettingsView: View {
         func unlessBusy(_ action: @escaping () -> Void) -> (() -> Void)? { dataTask == nil ? action : nil }
         return [
             AnyView(SettingsRow(
-                symbol: "repeat", color: BudgieColor.accent, title: "Recurring transactions",
-                subtitle: recurringSubtitle(data.templates.filter(\.isActive)),
-                identifier: "settings.recurring",
-                action: { destination = .recurring }
-            )),
-            AnyView(SettingsRow(
                 symbol: "arrow.down.to.line", color: BudgieColor.income, iconSize: SettingsGlyph.small,
-                title: "Export as CSV", subtitle: "All \(transactionCount) transactions",
+                title: "Export as CSV", subtitle: "\(transactionCount) transaction\(transactionCount == 1 ? "" : "s") · Includes amounts even when hidden",
                 busy: dataTask == .exportCSV, busyLabel: DataTask.exportCSV.busyLabel,
                 identifier: "settings.exportCSV",
                 action: unlessBusy(exportCSV)
             )),
+            csvSampleRow,
+            importCSVRow,
             AnyView(SettingsRow(
-                symbol: "arrow.up.to.line", color: BudgieColor.info, iconSize: SettingsGlyph.small,
-                title: "Import from CSV", subtitle: "Add transactions from a file",
-                busy: dataTask == .importCSV, busyLabel: DataTask.importCSV.busyLabel,
-                identifier: "settings.importCSV",
-                action: unlessBusy { pickFile(.csv) }
-            )),
-            AnyView(SettingsRow(
-                symbol: "icloud.and.arrow.up", color: BudgieColor.income,
-                title: "Export backup", subtitle: "Everything, as a JSON file",
+                symbol: "doc.badge.arrow.up", color: BudgieColor.income,
+                title: "Save backup file", subtitle: "One JSON file with data, settings and hidden amounts. No automatic sync.",
                 busy: dataTask == .exportBackup, busyLabel: DataTask.exportBackup.busyLabel,
                 identifier: "settings.exportBackup",
                 action: unlessBusy(exportBackup)
             )),
-            AnyView(SettingsRow(
-                symbol: "arrow.counterclockwise.circle", color: BudgieColor.danger,
-                title: "Import backup", subtitle: "Restore everything (replaces current data)",
-                busy: dataTask == .importBackup, busyLabel: DataTask.importBackup.busyLabel,
-                identifier: "settings.importBackup",
-                action: unlessBusy { pickFile(.backup) }
-            )),
+            importBackupRow,
         ]
     }
 
@@ -287,7 +324,7 @@ struct SettingsView: View {
     // MARK: - Sheets
 
     private enum Choice: String, Identifiable {
-        case currency, locale, lockDelay
+        case currency, locale, lockDelay, csvSample
         var id: String { rawValue }
     }
 
@@ -295,12 +332,25 @@ struct SettingsView: View {
     private func choiceSheet(_ choice: Choice) -> some View {
         let settings = model.data?.appSettings
         switch choice {
+        case .csvSample:
+            CSVSampleSheet()
         case .currency:
             SettingsChoiceSheet(
-                title: "Base currency", choices: SettingsOptions.currencies, current: settings?.baseCurrencyCode ?? "USD"
+                title: "Base currency", choices: SettingsOptions.currencies, current: settings?.baseCurrencyCode ?? "USD",
+                explanation: "This changes the currency shown in Budgie and its widgets. Existing amounts keep their numeric value.",
+                sample: { code in
+                    let example = MoneyFormatter(currencyCode: code, locale: settings?.localeOverride).format(1234.56)
+                    return "\(code) · \(example)"
+                }
             ) { await model.setBaseCurrency($0) }
         case .locale:
-            SettingsChoiceSheet(title: "Number format", choices: SettingsOptions.locales, current: settings?.localeOverride) {
+            SettingsChoiceSheet(
+                title: "Number format", choices: SettingsOptions.locales, current: settings?.localeOverride,
+                explanation: "Choose how currency, decimals and thousands appear. Match device currently uses English (United States).",
+                sample: { locale in
+                    MoneyFormatter(currencyCode: settings?.baseCurrencyCode ?? "USD", locale: locale).format(1234.56)
+                }
+            ) {
                 await model.setLocaleOverride($0)
             }
         case .lockDelay:

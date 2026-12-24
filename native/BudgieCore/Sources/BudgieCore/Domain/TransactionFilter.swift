@@ -2,7 +2,7 @@ import Foundation
 
 /// The Flow tab's SEE ALL page filters (Flutter `_TransactionsDetailPage`,
 /// history_page.dart:1248-2119). All conditions are ANDed over every
-/// transaction, newest first; the page's month pill does not filter.
+/// transaction, newest first. A native month pick sets both date bounds.
 public struct TransactionFilter: Equatable, Sendable {
     /// `_HistoryTransactionTypeFilter`; the raw value is Dart's `.name`.
     public enum Kind: String, CaseIterable, Sendable {
@@ -57,6 +57,12 @@ public struct TransactionFilter: Equatable, Sendable {
     public mutating func setTo(_ picked: DartDateTime) {
         to = picked
         if let from, Self.dayKey(from) > Self.dayKey(picked) { self.from = picked }
+    }
+
+    /// Clear both inclusive endpoints without changing the search or other criteria.
+    public mutating func clearDates() {
+        from = nil
+        to = nil
     }
 
     /// RESET (`_resetFilters`): clears every filter and the search text.
@@ -248,10 +254,9 @@ public struct FilterPagination: Equatable, Sendable {
     /// changed signature resets the count to 50. A data change does not.
     public mutating func sync(_ filter: TransactionFilter) {
         let signature = filter.signature
-        if lastSignature != signature {
-            visibleCount = TransactionFilter.pageSize
-            lastSignature = signature
-        }
+        if let lastSignature, DartString.equal(lastSignature, signature) { return }
+        visibleCount = TransactionFilter.pageSize
+        lastSignature = signature
     }
 
     /// 'Load more transactions': 50 more.

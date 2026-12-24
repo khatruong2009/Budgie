@@ -86,8 +86,8 @@ targets:
             CFBundleURLName: com.khatruong.budgetbuddy
             CFBundleURLSchemes: [budgetapp]
         NSFaceIDUsageDescription: Budgie uses Face ID to protect your financial data when App Lock is enabled.
-        # Flutter's exact string (budget_app/ios/Runner/Info.plist). Voice entry.
-        NSMicrophoneUsageDescription: Budgie uses the microphone so you can add transactions by speaking.
+        # Voice entry explains the optional send before recording.
+        NSMicrophoneUsageDescription: Budgie records a transaction for you to review. Tap Send to share the recording with OpenAI for transcription.
         # Filled from Config/Budgie.xcconfig (+ gitignored Secrets.xcconfig).
         OPENAI_API_KEY: $(OPENAI_API_KEY)
         # Bundled at the app bundle root (spec 01 section 4); OFL texts ship
@@ -132,6 +132,8 @@ targets:
     sources:
       - path: BudgetWidgets
       - path: Shared
+    dependencies:
+      - package: BudgieCore
     entitlements:
       path: BudgetWidgets/BudgetWidgets.entitlements
       properties:
