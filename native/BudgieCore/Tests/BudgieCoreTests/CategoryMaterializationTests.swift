@@ -7,6 +7,14 @@ private nonisolated(unsafe) let uuidTail = #/^(expense|income)-[0-9a-f]{8}-[0-9a
 
 @Suite("Categories: legacy names are materialised at launch like the Flutter app")
 struct CategoryMaterializationTests {
+    @Test("a section that is absent, not a list or wholly unreadable gives the built-in categories")
+    func seeds() {
+        let unreadable = JSONValue.array([.object(JSONObject(ordered: [("name", .string("x"))]))])
+        for section in [nil, .string("x"), unreadable] as [JSONValue?] {
+            #expect(CategoryCatalog.effective(CategoryCatalog.rows(section)) == CategoryCatalog.builtIn)
+        }
+    }
+
     /// The categories Dart holds after `_initializeApp` (sectionsAfterInit)
     /// equal the Swift ones after load, field by field and in order. Ids
     /// that Dart drew from a UUID are compared by shape only. Not covered by

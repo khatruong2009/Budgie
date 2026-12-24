@@ -30,16 +30,6 @@ public enum MonthListCopy {
         return groups
     }
 
-    /// A month chip (`_MonthChip`, month_selector.dart:126-127, 196-216).
-    public static func chip(_ month: DartDateTime) -> (month: String, year: String) {
-        (DartDateFormat.MMM(month).uppercased(), DartDateFormat.y(month))
-    }
-
-    /// `_MonthlySummaryCard` (:241-292): income, expenses and the signed net.
-    public static func summary(_ summary: MonthSummary, formatter: MoneyFormatter) -> (income: String, expenses: String, net: String) {
-        (formatter.format(summary.income), formatter.format(summary.expenses), formatter.formatSigned(summary.net))
-    }
-
     /// `ModernTransactionListItem` (modern_transaction_list_item.dart:114-125):
     /// "Category • Mon d" (U+2022).
     public static func rowSubtitle(_ record: TransactionRecord) -> String {
@@ -53,9 +43,7 @@ public enum MonthListCopy {
 
     /// The month list's empty copy (transaction_page.dart:55-69, 129-135).
     public static let noTransactionsTitle = "No Transactions Yet"
-    public static let noTransactionsMessage = "Start tracking your finances by adding your first transaction"
     public static let emptyMonthTitle = "No Transactions"
-    public static let emptyMonthMessage = "No transactions for this month"
 
     /// The drill-in's rows: this month's expenses in `category` (exact
     /// UTF-16 name), in the ledger's order (:39-44).

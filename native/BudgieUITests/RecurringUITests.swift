@@ -3,16 +3,14 @@ import XCTest
 /// Settings > Recurring transactions end to end: the empty state and
 /// "Generate Due Transactions", the form's validation and "Next 3
 /// Occurrences" preview for a monthly expense and a weekly income, the
-/// recurrence glyph on the generated rows (Home Recent activity, Home SEE
-/// ALL, Flow SEE ALL), pause / resume, an edit that keeps the next
-/// occurrence, "Make this recurring" from the transaction form (a deep
-/// link's and the FAB's), and delete behind Flutter's alert. Names carry a
-/// per-run suffix; the templates and their generated rows are deleted at
-/// the end.
+/// recurrence glyph on the generated rows (Home Recent activity, Flow SEE
+/// ALL), pause / resume, an edit that keeps the next occurrence, "Make this
+/// recurring" from the transaction form, and delete behind Flutter's alert.
+/// Names carry a per-run suffix; the templates and their generated rows are
+/// deleted at the end.
 @MainActor
 final class RecurringUITests: XCTestCase {
     let app = XCUIApplication()
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     private let suffix = String(Int.random(in: 1000...9999))
     private var rent: String { "UI rent \(suffix)" }
@@ -90,20 +88,16 @@ final class RecurringUITests: XCTestCase {
         // Add a monthly expense: validation first.
         app.buttons["recurring.add"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Recurring Expense"].waitForExistence(timeout: 10))
-        app.buttons["recurring.form.save"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Amount is required"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Description is required"].exists)
         let amount = app.textFields["Amount"]
         amount.replaceText(with: "0")
-        XCTAssertFalse(app.staticTexts["Amount is required"].exists, "typing clears the amount error")
         app.buttons["recurring.form.save"].tapSettled()
         XCTAssertTrue(app.staticTexts["Amount must be greater than 0"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Description is required"].exists)
         app.buttons["field.clearAmount"].tapSettled()
         XCTAssertTrue(amount.waitUntil("value == nil OR value == '' OR value == '0.00'"), "the invalid zero was cleared")
         amount.typeSettled("900")
         XCTAssertEqual(amount.value as? String, "900")
         app.textFields["Description"].replaceText(with: rent)
-        XCTAssertFalse(app.staticTexts["Description is required"].exists, "typing clears the description error")
         XCTAssertTrue(app.element("recurring.form.day").exists, "monthly shows the Day of Month wheel")
         let preview = app.element("recurring.form.preview")
         XCTAssertTrue(preview.exists)
@@ -152,6 +146,10 @@ final class RecurringUITests: XCTestCase {
 
         // Edit: Flutter's title and prefill; the next occurrence is kept.
         card(rent).buttons["recurring.edit"].tapSettled()
+        // With Hide balances on (MVPFlowUITests leaves it so) the prefilled
+        // form asks before it shows amounts.
+        let reveal = app.buttons["privacy.reveal"]
+        if reveal.waitForExistence(timeout: 2) { reveal.tapSettled() }
         XCTAssertTrue(app.staticTexts["Edit Recurring Expense"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["recurring.form.save"].label, "Update")
         XCTAssertEqual(app.textFields["Amount"].value as? String, "900.00")
@@ -164,53 +162,34 @@ final class RecurringUITests: XCTestCase {
         XCTAssertTrue(summary(edited).label.contains("next occurrence \(rentNext)"), summary(edited).label)
 
         // "Make this recurring" turns the transaction form into the recurring
-        // form for the form’s type. Back restores the unsaved fields.
+        // form for the form’s type, with what was typed.
         app.goToHomeRoot()
-        XCUIDevice.shared.system.open(URL(string: "budgetapp://add-income")!)
-        let openPrompt = springboard.buttons["Open"]
-        if openPrompt.waitForExistence(timeout: 3) { openPrompt.tap() }
-        XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 10))
-        app.textFields["Amount"].replaceText(with: "39.95")
-        app.textFields["Description"].replaceText(with: "Gym membership")
-        app.buttons["Make this recurring"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
-        XCTAssertEqual(app.textFields["Description"].value as? String, "Gym membership")
-        XCTAssertTrue(app.element("recurring.form.impact").label.contains("1 income entry"))
-        app.buttons["Back"].firstMatch.tapSettled()
-        XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["Amount"].value as? String, "39.95")
-        XCTAssertEqual(app.textFields["Description"].value as? String, "Gym membership")
-        app.buttons["Cancel"].firstMatch.tapSettled()
-        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForNonExistence(timeout: 10), "the deep link's sheet closed")
-        XCTAssertTrue(app.staticTexts["Add Income"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 5))
-
         app.buttons["Add transaction"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Expense"].waitForExistence(timeout: 10))
-        app.buttons["Make this recurring"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Add Recurring Expense"].waitForExistence(timeout: 10))
+        app.buttons["Income"].firstMatch.tapSettled()
+        XCTAssertTrue(app.staticTexts["Add Income"].waitForExistence(timeout: 5))
         app.textFields["Amount"].replaceText(with: "15")
         app.textFields["Description"].replaceText(with: madeRecurring)
+        app.buttons["Make this recurring"].tapSettled()
+        XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["Amount"].value as? String, "15")
+        XCTAssertEqual(app.textFields["Description"].value as? String, madeRecurring)
+        XCTAssertTrue(app.element("recurring.form.impact").label.contains("1 income entry"))
         app.buttons["recurring.form.save"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Add Recurring Expense"].waitForNonExistence(timeout: 10), "the sheet closed after Save")
-        XCTAssertFalse(app.staticTexts["Add Expense"].exists)
+        XCTAssertTrue(app.staticTexts["Add Recurring Income"].waitForNonExistence(timeout: 10), "the sheet closed after Save")
+        XCTAssertFalse(app.staticTexts["Add Income"].exists)
         XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 5))
         openRecurring()
         XCTAssertTrue(summary(madeRecurring).waitForExistence(timeout: 10))
         XCTAssertTrue(summary(madeRecurring).label.contains("Monthly"), summary(madeRecurring).label)
 
-        // The generated rows carry the glyph: Home Recent activity and SEE ALL.
+        // The generated rows carry the glyph in Home's Recent activity.
         app.goToHomeRoot()
         let recent = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ AND value CONTAINS 'recurring'", salary)).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10), "Home recent row marked recurring")
-        app.buttons["See all transactions"].firstMatch.tapSettled()
-        let seeAllRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'recurring'", rent)).firstMatch
-        XCTAssertTrue(seeAllRow.waitForExistence(timeout: 10), "Home SEE ALL row marked recurring")
 
-        // Delete both templates behind Flutter's alert.
+        // Delete the templates behind Flutter's alert.
         openRecurring()
         for name in [edited, salary, madeRecurring] {
             card(name).buttons["recurring.delete"].tapSettled()

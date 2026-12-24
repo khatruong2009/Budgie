@@ -50,13 +50,8 @@ enum BudgieColor {
     static let purple = dynamic(light: 0x5B47B8, dark: 0xB3ADFF)
     static let pink = dynamic(light: 0x7F3B6B, dark: 0xF7A1D8)
     static let cyan = dynamic(light: 0x176464, dark: 0x4FD1C5)
-    /// The strong fill behind a white label (the month chip, the sheet
-    /// buttons): ink in light mode, a deep lilac in dark mode.
-    static let primary = dynamic(light: 0x1A1A17, dark: 0x4A43C4)
-    /// The forms' category wheel tiles, behind a white symbol: the first stop
-    /// of the income and expense button fills.
+    /// The strong red behind white labels (the unsaved-changes banner).
     static let expenseFixed = dynamic(light: PaletteHex.expenseFixed.light, dark: PaletteHex.expenseFixed.dark)
-    static let incomeFixed = dynamic(light: PaletteHex.incomeFixed.light, dark: PaletteHex.incomeFixed.dark)
 
     // Selection (month chips, segmented toggles): an ink chip with a paper
     // label in light mode, a lilac tint with a lilac label in dark mode.
@@ -95,12 +90,6 @@ enum BudgieColor {
 
     /// The segmented pills' unselected label (on the track).
     static let dockInactiveIcon = textSecondary
-
-    // Button fills (topLeading to bottomTrailing). They sit behind white
-    // labels (the form and sheet buttons), so both stops pass AA against
-    // white; the stops are close, so the fills read as flat.
-    static let incomeStops = stops(light: (0x1D6646, 0x247755), dark: (0x0E6B4C, 0x127D59))
-    static let expenseStops = stops(light: (0xA63D24, 0xB5482D), dark: (0xA3372A, 0xB8432F))
 
     /// The 14-colour chart and category palette: the seven category hues,
     /// then a lighter (light mode) or paler (dark mode) set of the same.
@@ -149,10 +138,6 @@ enum BudgieColor {
     /// Flutter's `Colors.white` (dark) / `Colors.black` (light) at an alpha.
     private static func overlay(dark: CGFloat, light: CGFloat) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: dark) : UIColor(white: 0, alpha: light) })
-    }
-
-    private static func stops(light: (UInt32, UInt32), dark: (UInt32, UInt32)) -> [Color] {
-        [dynamic(light: light.0, dark: dark.0), dynamic(light: light.1, dark: dark.1)]
     }
 }
 

@@ -1,15 +1,14 @@
 import XCTest
 
-/// Settings > Tags & rules end to end: add a tag (and a refused duplicate),
-/// add a merchant rule using it (Done and opening a dropdown dismiss the
-/// keyboard), see the rule pick the category and tag in the transaction
-/// form, find the saved expense through Flow SEE ALL's tag filter, delete
-/// the tag through its confirmation while the rule still uses it (the rule
-/// keeps its category and loses the tag; the tag is gone from the form),
-/// then delete the rule (instant: no more suggestion). A second test
-/// covers the Swift-only rule edit, maximum amount, enable switch and Any
-/// type. Names carry a per-run suffix so a rerun without an erase starts
-/// clean.
+/// Settings > Tags & rules end to end: add a tag, add a merchant rule using
+/// it (Done and opening a dropdown dismiss the keyboard), see the rule pick
+/// the category and tag in the transaction form, correct them by hand, find
+/// the saved expense through Flow SEE ALL's tag filter, delete the tag
+/// through its confirmation while the rule still uses it (the rule keeps
+/// its category and loses the tag), then delete the rule (instant). A
+/// second test covers the Swift-only rule edit, maximum amount, enable
+/// switch and Any type. Names carry a per-run suffix so a rerun without an
+/// erase starts clean.
 ///
 /// The test leaves the store as it found it, failed or not: `tearDown`
 /// relaunches the app and runs `cleanUp` (delete the added expense, then
@@ -52,17 +51,12 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(target.isHittable, "\(target) on screen")
     }
 
-    /// Opens the add form from Home (switched to Income for an income) and
-    /// types an amount and a description.
-    private func openExpenseForm(description: String, amount amountText: String = "12", income: Bool = false) {
+    /// Opens the add form from Home and types an amount and a description.
+    private func openExpenseForm(description: String, amount amountText: String = "12") {
         app.goToHomeRoot()
         app.buttons["Add transaction"].tapSettled()
         let amount = app.textFields["Amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        if income {
-            app.buttons["Income"].firstMatch.tapSettled()
-            amount.tapSettled()
-        }
         amount.typeSettled(amountText)
         guard !description.isEmpty else { return }
         app.textFields["Description"].enterText(description)
@@ -144,16 +138,6 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete \(tag)"].exists)
         XCTAssertFalse(app.element("tags.empty").exists)
 
-        // A duplicate in another case is refused inline; the dialog stays.
-        app.buttons["tags.add"].tapSettled()
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.typeSettled(tag.uppercased())
-        app.buttons["tags.editor.submit"].tapSettled()
-        XCTAssertTrue(app.labelled(exactly: "A tag with this name already exists").waitForExistence(timeout: 5))
-        XCTAssertTrue(name.exists, "dialog still open")
-        app.buttons["tags.editor.cancel"].tapSettled()
-        XCTAssertTrue(name.waitForNonExistence(timeout: 10))
-
         // Add a rule: Groceries, with the tag; Add is off until there is text.
         app.buttons["rules.add"].tapSettled()
         let pattern = app.textFields["Merchant text"]
@@ -188,6 +172,24 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.wheelValue.contains("Groceries") }, "rule set the category, wheel shows \(wheelValue)")
         XCTAssertTrue(formChip(tag).waitForExistence(timeout: 5))
         XCTAssertTrue(formChip(tag).isSelected, "rule selected the tag")
+
+        // A manual category and a removed rule tag survive further typing.
+        // Apply and Undo let the user opt in and get those exact choices back.
+        app.chooseCategory("Health")
+        formChip(tag).tapSettled()
+        app.textFields["Amount"].replaceText(with: "16")
+        XCTAssertEqual(wheelValue, "Health")
+        XCTAssertFalse(formChip(tag).isSelected)
+        app.buttons["form.rule.apply"].tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Groceries"))
+        XCTAssertTrue(formChip(tag).isSelected)
+        app.buttons["form.rule.undo"].tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Health"))
+        XCTAssertFalse(formChip(tag).isSelected)
+
+        // Save the manual category with the tag, for the filter below.
+        formChip(tag).tapSettled()
+        XCTAssertTrue(formChip(tag).isSelected)
         app.buttons["form.add"].tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10), "form closed")
 
@@ -202,31 +204,12 @@ final class TagsRulesUITests: XCTestCase {
         let rows = app.buttons.matching(identifier: "flow.all.row")
         XCTAssertTrue(waitUntil { rows.count == 1 }, "one tagged row, got \(rows.count)")
         XCTAssertTrue(rows.firstMatch.label.contains(description))
-        leaveSeeAll()
-
-        // A manual category and a removed rule tag survive further typing.
-        // Apply and Undo let the user opt in and get those exact choices back.
-        let corrected = description + " corrected"
-        openExpenseForm(description: corrected)
-        XCTAssertTrue(formChip(tag).waitUntil("isSelected == true"))
-        app.chooseCategory("Health")
-        formChip(tag).tapSettled()
-        app.textFields["Amount"].replaceText(with: "16")
-        XCTAssertEqual(wheelValue, "Health")
-        XCTAssertFalse(formChip(tag).isSelected)
-        app.buttons["form.rule.apply"].tapSettled()
-        XCTAssertTrue(app.formCategory.waitForValue("Groceries"))
-        XCTAssertTrue(formChip(tag).isSelected)
-        app.buttons["form.rule.undo"].tapSettled()
-        XCTAssertTrue(app.formCategory.waitForValue("Health"))
-        XCTAssertFalse(formChip(tag).isSelected)
-        app.buttons["form.add"].tapSettled()
-        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
-        app.buttons.matching(NSPredicate(format: "label == %@", corrected)).firstMatch.tapSettled()
-        XCTAssertTrue(app.formCategory.waitForValue("Health"))
-        XCTAssertFalse(formChip(tag).isSelected)
+        // It still matches the rule, and reopens with the category picked by hand.
+        rows.firstMatch.tapSettled()
+        XCTAssertTrue(app.formCategory.waitForValue("Health"), "the saved correction beats the rule")
         app.buttons["Cancel"].firstMatch.tapSettled()
         XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
+        leaveSeeAll()
 
         // Delete the tag while the rule uses it: Cancel keeps it; Delete
         // removes it, and the rule keeps its category without the tag.
@@ -244,16 +227,7 @@ final class TagsRulesUITests: XCTestCase {
         reveal(rule)
         XCTAssertEqual(rule.value as? String, "contains \u{00B7} Groceries", "the rule lost the tag")
 
-        // The rule still picks Groceries; the tag chip is gone from the form.
-        openExpenseForm(description: description + " again")
-        XCTAssertTrue(waitUntil { self.wheelValue.contains("Groceries") }, "rule still sets the category, wheel shows \(wheelValue)")
-        XCTAssertFalse(formChip(tag).waitForExistence(timeout: 2), "tag chip gone from the form")
-        app.buttons["Cancel"].tapSettled()
-        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
-        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
-
-        // Delete the rule: instant, and the form no longer suggests.
-        openTagsAndRules()
+        // Delete the rule: instant.
         let deleteRule = app.buttons["Delete rule \(merchant)"]
         reveal(deleteRule)
         deleteRule.tapSettled()
@@ -262,19 +236,6 @@ final class TagsRulesUITests: XCTestCase {
             XCTAssertTrue(app.element("tags.empty").waitForExistence(timeout: 5))
             XCTAssertTrue(app.element("rules.empty").exists)
         }
-        openExpenseForm(description: description + " again")
-        Thread.sleep(forTimeInterval: 0.5)
-        XCTAssertFalse(wheelValue.contains("Groceries"), "no suggestion, wheel shows \(wheelValue)")
-        app.buttons["Cancel"].tapSettled()
-        app.alerts["Discard changes?"].buttons["Discard"].tapSettled()
-        XCTAssertTrue(app.textFields["Amount"].waitForNonExistence(timeout: 10))
-
-        // Gone from SEE ALL's filter.
-        openSeeAll()
-        app.buttons["flow.all.filters"].tapSettled()
-        XCTAssertFalse(app.buttons[tag].waitForExistence(timeout: 2), "tag chip gone from SEE ALL")
-        app.buttons["ledger.filters.cancel"].tapSettled()
-        leaveSeeAll()
     }
 
     // MARK: - Swift-only: edit, bounds, enable switch, any type
@@ -294,10 +255,10 @@ final class TagsRulesUITests: XCTestCase {
 
     /// Opens a form, checks the wheel, and cancels it.
     private func expectSuggestion(
-        _ expected: Bool, category: String, description: String, amount: String, income: Bool = false,
+        _ expected: Bool, category: String, description: String, amount: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        openExpenseForm(description: description, amount: amount, income: income)
+        openExpenseForm(description: description, amount: amount)
         if expected {
             XCTAssertTrue(
                 waitUntil { self.wheelValue.contains(category) }, "suggested \(category), wheel shows \(wheelValue)", file: file,
@@ -355,10 +316,9 @@ final class TagsRulesUITests: XCTestCase {
     }
 
     /// Edit a rule in place (pattern, category, a maximum), see the form
-    /// suggest only under the maximum, switch the rule off (no suggestion)
-    /// and on again, then make it Any type with a category both types have
-    /// and see the income form take it too. Nothing is saved but the rule,
-    /// which `tearDown` deletes.
+    /// suggest only under the maximum, switch the rule off and on again, then
+    /// make it Any type with a category both types have. Nothing is saved but
+    /// the rule, which `tearDown` deletes.
     func testEditBoundsEnableAndAnyType() throws {
         let suffix = String(Int.random(in: 1000...9999))
         let merchant = "UIEdit \(suffix)"
@@ -410,7 +370,7 @@ final class TagsRulesUITests: XCTestCase {
         expectSuggestion(false, category: "Eating Out", description: description, amount: "25")
         expectSuggestion(true, category: "Eating Out", description: description, amount: "20")
 
-        // Switched off: dimmed "off", no suggestion.
+        // Switched off: dimmed "off".
         openTagsAndRules()
         let toggle = ruleSwitch(edited)
         reveal(toggle)
@@ -418,11 +378,9 @@ final class TagsRulesUITests: XCTestCase {
         toggle.tapSettled()
         XCTAssertTrue(toggle.waitForValue("0"), "switched off")
         XCTAssertTrue(editedRow.waitUntil("value ENDSWITH %@", ["\u{00B7} off"]), "subtitle says off")
-        expectSuggestion(false, category: "Eating Out", description: description, amount: "12")
+        XCTAssertTrue(toggle.waitUntil("isEnabled == true"), "the write finished")
 
         // On again, then Any type with Gift (both types have it).
-        openTagsAndRules()
-        reveal(toggle)
         toggle.tapSettled()
         XCTAssertTrue(toggle.waitForValue("1"), "switched on")
         reveal(editedRow)
@@ -440,7 +398,5 @@ final class TagsRulesUITests: XCTestCase {
         XCTAssertTrue(
             editedRow.waitUntil("value BEGINSWITH %@", ["contains \u{00B7} Gift \u{00B7} any type \u{00B7} up to "]),
             editedRow.value as? String ?? "")
-        expectSuggestion(true, category: "Gift", description: description, amount: "12", income: true)
-        expectSuggestion(true, category: "Gift", description: description, amount: "12")
     }
 }

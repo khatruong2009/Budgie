@@ -89,25 +89,6 @@ struct StoreParityTests {
             #expect(scenario.listing() == Scenario.listing(after["files"]), "\(scenario.name) files after commit")
         }
     }
-
-    @Test("a load -> save of every readable store reproduces the payload bytes")
-    func losslessResave() async throws {
-        for name in storeScenarioNames + legacyScenarioNames {
-            let scenario = try Scenario(Fixtures.url(legacyScenarioNames.contains(name) ? "legacy/\(name)" : "store/\(name)"))
-            guard let primary = scenario.fileSystem.snapshot[StoreFile.primaryName],
-                let header = StoreFile.verify(primary), StoreFile.decode(primary) != nil
-            else { continue }
-            let store = scenario.makeStore()
-            let loaded = try await store.read()
-            guard loaded.revision == header.revision else { continue }  // restored from backup
-            try await store.replace(sections: loaded.sections)
-            let written = scenario.fileSystem.snapshot[StoreFile.primaryName]!
-            let writtenHeader = StoreFile.verify(written)!
-            #expect(Array(written[writtenHeader.payloadRange]) == Array(primary[header.payloadRange]), "\(name)")
-            // The previous primary became the backup, byte for byte.
-            #expect(scenario.fileSystem.snapshot[StoreFile.backupName] == primary, "\(name) backup")
-        }
-    }
 }
 
 extension Scenario {

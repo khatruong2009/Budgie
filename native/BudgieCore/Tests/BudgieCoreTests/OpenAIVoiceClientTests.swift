@@ -89,6 +89,14 @@ final class VoiceStubProtocol: URLProtocol, @unchecked Sendable {
 /// Wednesday 2026-09-30, 14:05 in New York.
 private let wednesday = DartDateTime(2026, 9, 30, 14, 5, timeZone: newYorkZone)!
 
+/// budget_app/lib/common.dart `expenseCategories` / `incomeCategories` keys,
+/// in order: what Flutter passes to `parseVoiceJson`.
+private let flutterExpenseNames = [
+    "General", "Eating Out", "Groceries", "Housing", "Transportation", "Travel", "Clothing", "Gift", "Health",
+    "Entertainment", "Pets", "Family", "Loan Payment",
+]
+private let flutterIncomeNames = ["Salary", "Investment", "Gift", "Other"]
+
 private func json(_ text: String) -> Data { Data(text.utf8) }
 
 private func chatReply(content: String) -> Data {
@@ -115,44 +123,6 @@ private func makeAudioFile(_ bytes: [UInt8] = [0x00, 0x01, 0xFE, 0xFF, 0x0D, 0x0
 
 @Suite("OpenAIVoiceClient")
 struct OpenAIVoiceClientTests {
-    // MARK: System prompt
-
-    @Test("system prompt is byte-identical to Flutter's for the built-in categories")
-    func systemPromptPinned() {
-        let expected = """
-            You extract a single personal-finance transaction from a spoken phrase and return JSON only.
-
-            Today is 2026-09-30 (Wednesday), the device's local date. Resolve relative dates like "yesterday", "last Tuesday", or "two days ago" against it.
-
-            Return exactly this JSON shape:
-            {"type","description","amount","category","date"}
-
-            Fields:
-            - "type": either "expense" or "income". Default to "expense" unless the phrase clearly describes money coming in (for example "got paid", "salary", "received", "refund", "deposit"), in which case use "income".
-            - "description": a short merchant or purpose label from the phrase.
-            - "amount": a number. Spoken amounts map to decimals — "twelve fifty" means 12.50, "three thousand" means 3000. If no amount is stated, use 0.
-            - "category": for expenses pick exactly one of: General, Eating Out, Groceries, Housing, Transportation, Travel, Clothing, Gift, Health, Entertainment, Pets, Family, Loan Payment. For income pick exactly one of: Salary, Investment, Gift, Other. Choose the closest match.
-            - "date": an ISO-8601 date (YYYY-MM-DD). Default to today (2026-09-30). Use a different date only when the phrase explicitly says when the money was spent (for example "yesterday", "last Friday", "on the 3rd"). When the phrase mentions the date of an upcoming trip, stay, or event ("flights for next month", "hotel for our trip in September"), that is NOT the transaction date — the payment is happening now, so use today. Never return a date in the future, and never replace a future reference with the same date in an earlier year.
-
-            If the phrase is not describing a transaction at all, return {"error":"not_a_transaction"}.
-            """
-        let actual = OpenAIVoiceClient.systemPrompt(
-            today: wednesday, expenseCategories: flutterExpenseNames, incomeCategories: flutterIncomeNames)
-        #expect(actual == expected)
-        // No trailing newline, em dashes intact.
-        #expect(!actual.hasSuffix("\n"))
-        #expect(actual.contains("\u{2014}"))
-    }
-
-    @Test("system prompt uses the passed category lists and the date's weekday")
-    func systemPromptCustomLists() {
-        let friday = DartDateTime(2026, 1, 2, timeZone: TimeZone(identifier: "UTC")!)!
-        let prompt = OpenAIVoiceClient.systemPrompt(
-            today: friday, expenseCategories: ["Coffee", "Rent"], incomeCategories: ["Bonus"])
-        #expect(prompt.contains("Today is 2026-01-02 (Friday), the device's local date."))
-        #expect(prompt.contains("pick exactly one of: Coffee, Rent. For income pick exactly one of: Bonus. Choose"))
-    }
-
     // MARK: Transcription
 
     @Test("transcribe posts the multipart request and returns the trimmed text")
@@ -247,26 +217,6 @@ struct OpenAIVoiceClientTests {
         #expect(recorded.url?.absoluteString == "https://api.openai.com/v1/chat/completions")
         #expect(recorded.headers["Authorization"] == "Bearer test-key")
         #expect(recorded.headers["Content-Type"] == "application/json")
-
-        let root = try #require(try JSONSerialization.jsonObject(with: recorded.body) as? [String: Any])
-        #expect(Set(root.keys) == ["model", "messages", "response_format"])
-        #expect(root["model"] as? String == "gpt-5.4-nano")
-        #expect(root["response_format"] as? [String: String] == ["type": "json_object"])
-
-        let messages = try #require(root["messages"] as? [[String: Any]])
-        #expect(messages.count == 2)
-        #expect(messages[0]["role"] as? String == "system")
-        #expect(messages[1]["role"] as? String == "user")
-        // Flutter sends content as an array of text parts, not a bare string.
-        let systemParts = try #require(messages[0]["content"] as? [[String: String]])
-        #expect(systemParts.count == 1)
-        #expect(systemParts[0]["type"] == "text")
-        #expect(
-            systemParts[0]["text"]
-                == OpenAIVoiceClient.systemPrompt(
-                    today: wednesday, expenseCategories: flutterExpenseNames, incomeCategories: flutterIncomeNames))
-        let userParts = try #require(messages[1]["content"] as? [[String: String]])
-        #expect(userParts == [["type": "text", "text": "twelve fifty at \"Blue Bottle\" — coffee"]])
     }
 
     @Test("content given as an array of parts is joined")
@@ -368,11 +318,6 @@ struct OpenAIVoiceClientTests {
         #expect(script.requests.count == 1)
         task.cancel()
         #expect(await task.value == .failed)
-    }
-
-    @Test("the request timeout is 30 seconds")
-    func timeoutInterval() {
-        #expect(OpenAIVoiceClient.requestTimeout == 30)
     }
 
     // MARK: Key

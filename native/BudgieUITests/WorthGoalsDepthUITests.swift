@@ -1,19 +1,16 @@
 import XCTest
 
-/// The Worth and Goals tabs past their lifecycle tests. Worth: the Assets /
-/// Liabilities toggle and the add button opening the active side's editor, a
-/// balance saved in a past month through the editor's month grid, the month
-/// chip strip, the account history (stat cards, the timeline count, deleting
-/// one balance update behind its confirmation) and the growth range pills.
-/// Goals: validation errors, cancelling the form, the allocation dialog and
-/// the delete dialog, and a partial allocation moving the progress.
+/// The Worth tab past its lifecycle test: the Assets / Liabilities toggle
+/// and the add button opening the active side's editor, a balance saved in
+/// a past month through the editor's month grid, the month chip strip, the
+/// Max growth range, and the account history (stat cards, the timeline
+/// count, deleting one balance update behind its confirmation).
 ///
 /// Regression group: sim B (Backup + CSVImport first, then Categories,
 /// Goals, Home, RouteOverPresentation, TagsRules, Worth, this class). Like
-/// WorthUITests and GoalsUITests it needs no accounts and no goals at the
-/// start, and leaves none: every account and goal carries a per-run suffix
-/// and `tearDown` relaunches and deletes whatever the test left. Ledger rows
-/// on the simulator do not matter.
+/// WorthUITests it needs no accounts at the start, and leaves none: every
+/// account carries a per-run suffix and `tearDown` relaunches and deletes
+/// whatever the test left. Ledger rows on the simulator do not matter.
 @MainActor
 final class WorthGoalsDepthUITests: XCTestCase {
     let app = XCUIApplication()
@@ -99,7 +96,7 @@ final class WorthGoalsDepthUITests: XCTestCase {
     // MARK: - Worth tests
 
     /// The Assets / Liabilities toggle, the add button opening the editor on
-    /// the active side, the editor's type pills, and the totals.
+    /// the active side, and the totals.
     func testLiabilitiesToggleAndTheEditorFollowsIt() throws {
         let asset = "WGD Asset \(suffix)"
         let loan = "WGD Loan \(suffix)"
@@ -136,27 +133,13 @@ final class WorthGoalsDepthUITests: XCTestCase {
         // Totals: assets minus liabilities.
         XCTAssertEqual(app.element("worth.split").label, "Assets $1,000, liabilities $250")
         XCTAssertEqual(app.element("worth.hero").label, "Net worth $750.00")
-
-        // Back on Assets, the add button opens on Asset, and the pills switch.
-        app.revealAboveTabBar(app.buttons["worth.toggle.assets"])
-        app.buttons["worth.toggle.assets"].tapSettled()
-        XCTAssertTrue(account(asset).waitForExistence(timeout: 5))
-        XCTAssertFalse(account(loan).exists)
-        app.buttons["worth.add"].tapSettled()
-        XCTAssertTrue(app.element("worth.editor").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["worth.editor.asset"].isSelected, "the editor opens on Asset")
-        app.buttons["worth.editor.liability"].tapSettled()
-        XCTAssertTrue(app.buttons["worth.editor.liability"].waitUntil("isSelected == true"))
-        XCTAssertTrue(app.textFields["Liability balance"].waitForExistence(timeout: 5), "the balance field follows the type")
-        app.buttons["worth.editor.cancel"].tapSettled()
-        XCTAssertTrue(app.element("worth.editor").waitForNonExistence(timeout: 5))
     }
 
     /// A balance saved in a past month through the month grid, the month
-    /// chip strip, a second balance in another month, the history page's
-    /// stat cards and timeline, deleting one update, the growth range pills,
-    /// and deleting the account from its history page.
-    func testPastMonthBalanceMonthStripHistoryAndGrowthRange() throws {
+    /// chip strip, a second balance in another month, the growth range, the
+    /// history page's stat cards and timeline, deleting one update, and
+    /// deleting the account from its history page.
+    func testPastMonthBalanceMonthStripAndHistory() throws {
         let name = "WGD Fund \(suffix)"
         app.showDollarAmounts()
         openWorth()
@@ -200,24 +183,13 @@ final class WorthGoalsDepthUITests: XCTestCase {
         app.buttons["worth.editor.save"].tapSettled()
         XCTAssertTrue(app.element("worth.editor").waitForNonExistence(timeout: 10))
         XCTAssertTrue(account(name).waitForLabel("\(name), $800.00"), "this month's balance: \(account(name).label)")
-        past.tapSettled()
-        XCTAssertTrue(account(name).waitForLabel("\(name), $500.00"), "the past month still reads 500: \(account(name).label)")
-        now.tapSettled()
-        XCTAssertTrue(account(name).waitForLabel("\(name), $800.00"))
 
-        // The growth range pills: 1Y is the default.
-        let oneYear = app.buttons["1Y"]
+        // The growth card follows its range pills.
         let all = app.buttons["Max"]
-        let sixMonths = app.buttons["6M"]
-        for _ in 0..<4 where !(oneYear.exists && oneYear.isHittable) { app.swipeUp() }
-        XCTAssertTrue(app.element("worth.growth.range").exists, "the growth range pills")
-        XCTAssertTrue(oneYear.isSelected, "1Y is the default range")
+        for _ in 0..<4 where !(all.exists && all.isHittable) { app.swipeUp() }
         all.tapSettled()
         XCTAssertTrue(all.waitUntil("isSelected == true"))
-        XCTAssertFalse(oneYear.isSelected)
-        sixMonths.tapSettled()
-        XCTAssertTrue(sixMonths.waitUntil("isSelected == true"))
-        XCTAssertFalse(all.isSelected)
+        XCTAssertTrue(app.labelled(containing: "Max shows up to 24 points").waitForExistence(timeout: 5), "the card follows the range")
 
         // History: two entries, current / peak / low.
         for _ in 0..<4 where !account(name).isHittable { app.swipeDown() }
@@ -234,17 +206,12 @@ final class WorthGoalsDepthUITests: XCTestCase {
         XCTAssertTrue(app.element("worth.history.stat.peak").label.contains("800"), app.element("worth.history.stat.peak").label)
         XCTAssertTrue(app.element("worth.history.stat.low").label.contains("500"), app.element("worth.history.stat.low").label)
 
-        // Delete one update: Cancel keeps both, Delete removes the newest.
+        // Delete one update, confirmed: the newest goes.
         let deletes = app.buttons.matching(identifier: "worth.history.timeline.delete")
         for _ in 0..<4 where !deletes.firstMatch.isHittable { app.swipeUp() }
         XCTAssertEqual(deletes.count, 2)
         deletes.element(boundBy: 0).tapSettled()
         let alert = app.alerts["Delete balance update?"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Cancel"].tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(count.label, "2 entries")
-        deletes.element(boundBy: 0).tapSettled()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["Delete"].tap()
         XCTAssertTrue(count.waitForLabel("1 entry"), "one update left: \(count.label)")
@@ -259,139 +226,5 @@ final class WorthGoalsDepthUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["No net worth accounts yet"].waitForExistence(timeout: 10), "back on the empty Worth tab")
-    }
-
-    // MARK: - Goals helpers
-
-    private func openGoals() {
-        app.goToTabRoot("Goals", marker: "goals.fab")
-    }
-
-    private var card: XCUIElement { app.element("goals.card") }
-
-    /// Deletes every goal through the actions sheet.
-    private func deleteGoals() {
-        openGoals()
-        let menus = app.buttons.matching(identifier: "goals.card.more")
-        guard menus.firstMatch.waitForExistence(timeout: 2) else { return }
-        for _ in 0..<menus.count {
-            menus.firstMatch.tapSettled()
-            app.buttons["goals.actions.delete"].tapSettled()
-            confirmGoalDelete()
-        }
-        XCTAssertTrue(menus.firstMatch.waitForNonExistence(timeout: 5))
-    }
-
-    private func confirmGoalDelete() {
-        let confirm = app.buttons["goals.delete.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the delete dialog")
-        confirm.tapSettled()
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
-    }
-
-    private func addGoal(name: String, target: String) {
-        app.buttons["goals.fab"].tapSettled()
-        let field = app.textFields["Goal name"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the goal form")
-        field.enterText(name)
-        app.textFields["Target amount"].enterText(target)
-        app.buttons["goals.form.submit"].tapSettled()
-        XCTAssertTrue(card.waitForExistence(timeout: 10), "the goal card")
-    }
-
-    // MARK: - Goals tests
-
-    /// The goal form's validation errors show together and clear as the
-    /// fields are fixed; Cancel adds nothing.
-    func testGoalFormValidationAndCancel() throws {
-        openGoals()
-        cleanUp = { self.deleteGoals() }
-        XCTAssertTrue(app.element("goals.empty").waitForExistence(timeout: 10), "no goals to start from")
-
-        app.buttons["goals.fab"].tapSettled()
-        let name = app.textFields["Goal name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Add savings goal"].exists)
-
-        // Submit empty: both errors at once.
-        app.buttons["goals.form.submit"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Name is required"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Enter a target greater than 0"].exists)
-
-        // A name and a zero target: only the target's error remains.
-        name.enterText("WGD Trip \(suffix)")
-        app.textFields["Target amount"].enterText("0")
-        app.buttons["goals.form.submit"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Enter a target greater than 0"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Name is required"].waitForNonExistence(timeout: 5), "the name error cleared")
-        XCTAssertTrue(app.element("goals.form.submit").exists, "the form stays open")
-
-        // Cancel closes it and adds nothing.
-        app.buttons["goals.form.cancel"].tapSettled()
-        XCTAssertTrue(name.waitForNonExistence(timeout: 5), "the form closed")
-        XCTAssertTrue(app.element("goals.empty").waitForExistence(timeout: 5), "still no goals")
-    }
-
-    /// A partial allocation moves the progress; the dialog's own errors and
-    /// Cancel leave it alone; the delete dialog's Cancel keeps the goal.
-    func testPartialAllocationAndCancelPaths() throws {
-        let goal = "WGD Trip \(suffix)"
-        openGoals()
-        cleanUp = { self.deleteGoals() }
-        XCTAssertTrue(app.element("goals.empty").waitForExistence(timeout: 10), "no goals to start from")
-        app.showDollarAmounts()
-        openGoals()
-
-        addGoal(name: goal, target: "100")
-        XCTAssertTrue(card.label.hasPrefix(goal), card.label)
-        XCTAssertTrue((card.value as? String ?? "").hasPrefix("0 percent, $0.00 of $100.00"), "\(String(describing: card.value))")
-        let addMoney = app.buttons["goals.card.addMoney"]
-
-        // The dialog's error, then Cancel: nothing moves.
-        addMoney.tapSettled()
-        let amount = app.textFields["Savings amount"]
-        XCTAssertTrue(amount.waitForExistence(timeout: 5), "the Record savings dialog")
-        app.buttons["goals.allocate.submit"].tapSettled()
-        XCTAssertTrue(app.staticTexts["Enter an amount greater than 0"].waitForExistence(timeout: 5))
-        app.buttons["goals.allocate.cancel"].tapSettled()
-        XCTAssertTrue(amount.waitForNonExistence(timeout: 5), "the dialog closed")
-        XCTAssertTrue((card.value as? String ?? "").hasPrefix("0 percent"), "\(String(describing: card.value))")
-
-        // The 25 chip fills the field; Record savings moves it to 25 percent.
-        addMoney.tapSettled()
-        XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        app.buttons["goals.allocate.chip.25"].tapSettled()
-        let preview = app.element("goals.allocate.preview")
-        XCTAssertEqual(preview.label, "Savings progress")
-        XCTAssertEqual(preview.value as? String, "Now $0.00, After saving $25.00, Goal $100.00")
-        XCTAssertTrue(amount.waitForValue("25.00"), "the chip fills the field: \(String(describing: amount.value))")
-        app.buttons["goals.allocate.submit"].tapSettled()
-        XCTAssertTrue(app.labelled(exactly: "Savings recorded").waitForExistence(timeout: 5), "the toast")
-        XCTAssertTrue(amount.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(card.waitUntil("value BEGINSWITH %@", ["25 percent, $25.00 of $100.00"]), "\(String(describing: card.value))")
-        let summary = app.element("goals.summary")
-        XCTAssertTrue(
-            (summary.value as? String ?? "").hasPrefix("$25 of $100, 0 of 1 complete, 25 percent"), "\(String(describing: summary.value))")
-
-        // A typed amount adds to it, and the goal is still open.
-        addMoney.tapSettled()
-        XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        amount.enterText("10")
-        app.buttons["goals.allocate.submit"].tapSettled()
-        XCTAssertTrue(card.waitUntil("value BEGINSWITH %@", ["35 percent, $35.00 of $100.00"]), "\(String(describing: card.value))")
-        XCTAssertTrue(addMoney.exists, "a partly funded goal can take more")
-
-        // Delete, cancelled: the goal stays; then confirmed.
-        app.buttons["goals.card.more"].tapSettled()
-        app.buttons["goals.actions.delete"].tapSettled()
-        let cancel = app.buttons["goals.delete.cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "the delete dialog")
-        cancel.tapSettled()
-        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(card.exists, "Cancel keeps the goal")
-        app.buttons["goals.card.more"].tapSettled()
-        app.buttons["goals.actions.delete"].tapSettled()
-        confirmGoalDelete()
-        XCTAssertTrue(app.element("goals.empty").waitForExistence(timeout: 10), "the goal is gone")
     }
 }

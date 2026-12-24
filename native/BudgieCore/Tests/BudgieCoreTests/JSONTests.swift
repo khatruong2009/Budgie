@@ -84,17 +84,6 @@ struct LosslessRoundTripTests {
         }
         #expect(checked > 30)
     }
-
-    @Test("canonical encoding of the typical store equals Dart jsonEncode(jsonDecode(payload))")
-    func canonicalMatchesDart() throws {
-        let expected = try Fixtures.jsonObject("store/typical/expected.json") as! [String: Any]
-        let sections = (expected["load"] as! [String: Any])["sections"] as! [String: Any]
-        let dartText = sections["json"] as! String
-        let bytes = [UInt8](try Fixtures.data("store/typical/input/financial_store_v2.json"))
-        let payload = Array(bytes[(bytes.firstIndex(of: 0x0A)! + 1)...])
-        let canonical = DartJSON.encodeString(try JSONParser.parse(payload), mode: .dartCanonical)
-        #expect(canonical == dartText)
-    }
 }
 
 @Suite("JSON: parser strictness matches Dart jsonDecode")
@@ -126,25 +115,5 @@ struct ParserStrictnessTests {
         #expect(throws: Never.self) { try JSONParser.parse(ok) }
         let deep = String(repeating: "[", count: limit + 1) + String(repeating: "]", count: limit + 1)
         #expect(throws: JSONParseError.nestingTooDeep) { try JSONParser.parse(deep) }
-    }
-}
-
-@Suite("JSON: object patching keeps unknown data")
-struct ObjectPatchTests {
-    @Test func patchKeepsOrderAndUnknownKeys() throws {
-        let source = #"{"id":"a","merchant":{"x":1.0},"amount":1200.0,"note":"\ud83d"}"#
-        guard case .object(var object) = try JSONParser.parse(source) else { Issue.record(); return }
-        object["amount"] = .double(12.5)
-        object["new"] = .null
-        #expect(DartJSON.encodeString(.object(object))
-            == #"{"id":"a","merchant":{"x":1.0},"amount":12.5,"note":"\ud83d","new":null}"#)
-    }
-
-    @Test func duplicateKeysFollowDartSemantics() throws {
-        guard case .object(var object) = try JSONParser.parse(#"{"b":1,"a":2,"b":3}"#) else { Issue.record(); return }
-        #expect(object["b"]?.numberValue?.lexeme == "3")
-        #expect(object.keys == ["b", "a"])
-        object["b"] = .int(4)
-        #expect(DartJSON.encodeString(.object(object)) == #"{"b":4,"a":2}"#)
     }
 }

@@ -165,9 +165,11 @@ final class AccessibilityAuditUITests: XCTestCase {
         }
     }
 
-    /// Audits the page at the top, then scrolled to the bottom.
-    func auditTopAndBottom(_ name: String) {
+    /// Audits the page at the top, then scrolled to the bottom. A page that
+    /// fits on one screen at the default text size scrolls only at XXXL.
+    func auditTopAndBottom(_ name: String, fitsAtDefaultSize: Bool = false) {
         runner.audit(name)
+        if fitsAtDefaultSize && runner.pass != "xxxl" { return }
         for _ in 0..<3 { app.swipeUp() }
         runner.audit("\(name) (bottom)")
         for _ in 0..<3 { app.swipeDown() }
@@ -224,15 +226,18 @@ final class AccessibilityAuditUITests: XCTestCase {
         } }
     }
 
-    /// Both onboarding pages.
-    func testOnboardingPages() throws {
+    /// The screens that need their own launch: both onboarding pages, the
+    /// lock screen and the voice sheet.
+    func testOnboardingLockScreenAndVoiceSheet() throws {
         launch()
         rememberTheme()
         chooseTheme("Light")
+        runner = AuditRunner(app: app, pass: "light", types: Self.defaultSizeTypes)
+
+        // Both onboarding pages.
         app.terminate()
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "0"
         app.launch()
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         for page in 1...2 {
             guard expect(app.element("onboarding.page.\(page)"), "onboarding page \(page)", timeout: 20) else { break }
             runner.audit("Onboarding page \(page)")
@@ -241,35 +246,21 @@ final class AccessibilityAuditUITests: XCTestCase {
         app.buttons["onboarding.skip"].firstMatch.tapSettled()
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "1"
         XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 10))
-    }
 
-    /// The lock screen (the DEBUG hook locks the app in
-    /// memory and fails every authentication).
-    func testLockScreen() throws {
-        launch()
-        rememberTheme()
-        chooseTheme("Light")
+        // The lock screen (the DEBUG hook locks the app in memory and fails
+        // every authentication).
         extraEnvironment = ["BUDGIE_UITEST_APP_LOCK": "3600", "BUDGIE_UITEST_AUTH_SUCCESSES": "0"]
         launch(waitForHome: false)
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         if expect(app.staticTexts["Budgie is locked"], "the lock screen", timeout: 20) {
             runner.audit("Lock screen")
         }
-        extraEnvironment = [:]
         app.launchEnvironment.removeValue(forKey: "BUDGIE_UITEST_APP_LOCK")
         app.launchEnvironment.removeValue(forKey: "BUDGIE_UITEST_AUTH_SUCCESSES")
-        launch()
-    }
 
-    /// The voice sheet with the microphone denied: its error state, with
-    /// Try again and Cancel. Nothing reaches OpenAI.
-    func testVoiceSheetMicrophoneDenied() throws {
-        launch()
-        rememberTheme()
-        chooseTheme("Light")
+        // The voice sheet with the microphone denied: its error state, with
+        // Try again and Cancel. Nothing reaches OpenAI.
         extraEnvironment = ["BUDGIE_VOICE_MIC_DENIED": "1"]
         launch()
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         app.buttons["home.voice"].tapSettled()
         if expect(app.buttons["voice.start"], "the privacy disclosure") {
             XCTAssertTrue(app.staticTexts["Add by voice"].exists)
@@ -288,8 +279,6 @@ final class AccessibilityAuditUITests: XCTestCase {
             app.buttons["voice.cancel"].tapSettled()
             _ = app.staticTexts["voice.message"].waitForNonExistence(timeout: 5)
         }
-        extraEnvironment = [:]
         app.launchEnvironment.removeValue(forKey: "BUDGIE_VOICE_MIC_DENIED")
-        launch()
     }
 }

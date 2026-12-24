@@ -126,14 +126,13 @@ extension AccessibilityAuditUITests {
 
             // "Make this recurring" opens the recurring form.
             let recurring = app.buttons["Make this recurring"]
-            if recurring.waitForExistence(timeout: 2) {
-                if !recurring.isHittable { app.swipeUp() }
-                guard press(recurring, "recurring") else { return false }
-                if expect(app.element("recurring.form.title"), "the recurring form") {
-                    runner.audit("Recurring form (from the transaction form)")
-                    guard press(app.buttons["Back"].firstMatch, "Back to the original draft") else { return false }
-                    _ = app.element("recurring.form.title").waitForNonExistence(timeout: 5)
-                }
+            guard expect(recurring, "Make this recurring") else { return false }
+            if !recurring.isHittable { app.swipeUp() }
+            guard press(recurring, "recurring") else { return false }
+            if expect(app.element("recurring.form.title"), "the recurring form") {
+                runner.audit("Recurring form (from the transaction form)")
+                guard press(app.buttons["Back"].firstMatch, "Back to the original draft") else { return false }
+                _ = app.element("recurring.form.title").waitForNonExistence(timeout: 5)
             }
             if amount.exists, app.buttons["Cancel"].firstMatch.exists { app.buttons["Cancel"].firstMatch.tapSettled() }
             return amount.waitForNonExistence(timeout: 10)
@@ -145,6 +144,9 @@ extension AccessibilityAuditUITests {
             let amount = app.textFields["Amount"]
             guard expect(amount, "the add form") else { return false }
             guard press(app.buttons["Income"].firstMatch, "app.buttons[\"Income\"].firstMatch") else { return false }
+            // With the keyboard up the last rows sit behind the footer, and
+            // the contrast check would measure the footer's buttons instead.
+            guard press(app.buttons["field.done"].firstMatch, "app.buttons[\"field.done\"].firstMatch") else { return false }
             runner.audit("Add Income form")
             guard press(app.buttons["Cancel"].firstMatch, "app.buttons[\"Cancel\"].firstMatch") else { return false }
             return amount.waitForNonExistence(timeout: 10)
@@ -194,7 +196,7 @@ extension AccessibilityAuditUITests {
         step("Goals", main: true) {
             app.goToTabRoot("Goals", marker: "goals.fab")
             guard expect(app.element("goals.card"), "the goal card") else { return false }
-            auditTopAndBottom("Goals")
+            auditTopAndBottom("Goals", fitsAtDefaultSize: true)
             return true
         }
 
@@ -237,7 +239,7 @@ extension AccessibilityAuditUITests {
         step("Spend", main: true) {
             app.goToTabRoot("Spend", marker: "spend.donut")
             guard expect(app.element("spend.donut"), "the donut") else { return false }
-            auditTopAndBottom("Spend")
+            auditTopAndBottom("Spend", fitsAtDefaultSize: true)
             return true
         }
 
@@ -266,7 +268,7 @@ extension AccessibilityAuditUITests {
             guard expect(row, "a category row") else { return false }
             guard press(row, "row") else { return false }
             guard expect(app.element("spend.drillIn.summary"), "the drill-in") else { return false }
-            auditTopAndBottom("Spend drill-in")
+            runner.audit("Spend drill-in")
             app.navigationBars.buttons.element(boundBy: 0).tap()
             return true
         }
@@ -310,9 +312,8 @@ extension AccessibilityAuditUITests {
             guard press(seeAll, "seeAll") else { return false }
             let search = app.textFields["flow.all.search"]
             guard expect(search, "Flow SEE ALL") else { return false }
-            runner.audit("Flow SEE ALL")
 
-            // Tag chips and the month and category pickers.
+            // Tag chips and the category picker.
             guard press(app.buttons["flow.all.filters"], "Filters") else { return false }
             guard expect(app.buttons["ledger.filters.apply"], "Apply filters") else { return false }
             assertFilterLabels()
@@ -326,14 +327,6 @@ extension AccessibilityAuditUITests {
                 _ = option.waitForNonExistence(timeout: 5)
             }
             guard press(app.buttons["ledger.filters.apply"], "Apply filters") else { return false }
-            let month = app.buttons["flow.all.month"]
-            guard press(month, "month") else { return false }
-            let monthOption = app.buttons.matching(identifier: "flow.all.option").firstMatch
-            if expect(monthOption, "the month sheet") {
-                runner.audit("Flow SEE ALL month sheet")
-                guard press(monthOption, "monthOption") else { return false }
-                _ = monthOption.waitForNonExistence(timeout: 5)
-            }
 
             // Filters in use: RESET shows.
             search.enterText(suffix)
@@ -386,12 +379,12 @@ extension AccessibilityAuditUITests {
         step("CSV sample", main: true) {
             let example = app.element("csv.sample.text")
             guard openSettingsPage("settings.csvSample", marker: example) else { return false }
-            auditTopAndBottom("CSV sample")
+            auditTopAndBottom("CSV sample", fitsAtDefaultSize: true)
             guard press(app.buttons["Done"].firstMatch, "Close CSV sample") else { return false }
             return example.waitForNonExistence(timeout: 5)
         }
 
-        step("Settings currency and number format sheets") {
+        step("Settings currency sheet") {
             app.openSettings()
             let currency = app.buttons["settings.currency"]
             guard press(currency, "currency") else { return false }
@@ -400,19 +393,12 @@ extension AccessibilityAuditUITests {
             runner.audit("Currency sheet")
             guard press(dollar, "dollar") else { return false }
             _ = dollar.waitForNonExistence(timeout: 5)
-            let format = app.buttons["settings.numberFormat"]
-            guard press(format, "format") else { return false }
-            let choice = app.buttons["Match device"]
-            guard expect(choice, "the number format sheet") else { return false }
-            runner.audit("Number format sheet")
-            guard press(choice, "choice") else { return false }
-            _ = choice.waitForNonExistence(timeout: 5)
             return true
         }
 
         step("Categories") {
             guard openSettingsPage("settings.categories", marker: app.element("categories.list")) else { return false }
-            auditTopAndBottom("Categories")
+            runner.audit("Categories")
             guard press(app.buttons["categories.add"], "app.buttons[\"categories.add\"]") else { return false }
             let name = app.buttons["categories.editor.cancel"]
             if expect(name, "the category editor") {
@@ -426,7 +412,7 @@ extension AccessibilityAuditUITests {
 
         step("Tags & rules") {
             guard openSettingsPage("settings.tagsRules", marker: app.element("tagsRules.list")) else { return false }
-            auditTopAndBottom("Tags & rules")
+            runner.audit("Tags & rules")
             guard press(app.buttons["tags.add"], "app.buttons[\"tags.add\"]") else { return false }
             let name = app.textFields["Tag name"]
             if expect(name, "the tag dialog") {
@@ -448,14 +434,6 @@ extension AccessibilityAuditUITests {
         step("Recurring") {
             guard openSettingsPage("settings.recurring", marker: app.staticTexts["Recurring Transactions"]) else { return false }
             runner.audit("Recurring")
-            let add = app.buttons["recurring.add"]
-            let emptyAdd = app.buttons["recurring.empty.add"]
-            guard press(add.exists ? add : emptyAdd, "the add button") else { return false }
-            if expect(app.element("recurring.form.title"), "the recurring form") {
-                runner.audit("Recurring form")
-                guard press(app.buttons["Cancel"].firstMatch, "app.buttons[\"Cancel\"].firstMatch") else { return false }
-                _ = app.element("recurring.form.title").waitForNonExistence(timeout: 5)
-            }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             return true
         }
@@ -468,8 +446,8 @@ extension AccessibilityAuditUITests {
         }
 
         step("Licences") {
-            guard openSettingsPage("settings.licences", marker: app.navigationBars["Licences"]) else { return false }
-            auditTopAndBottom("Licences")
+            guard openSettingsPage("settings.licences", marker: app.staticTexts["Gabarito"]) else { return false }
+            runner.audit("Licences")
             app.navigationBars.buttons.element(boundBy: 0).tap()
             return true
         }

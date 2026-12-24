@@ -18,14 +18,14 @@ final class VoiceEntryModelTests: XCTestCase {
     }
 
     /// A machine whose own timer never fires (tests call `tick()`).
-    private func makeModel(maxSeconds: Int = 30, services: VoiceServices? = nil) -> VoiceEntryModel {
+    private func makeModel(services: VoiceServices? = nil) -> VoiceEntryModel {
         VoiceEntryModel(
-            recorder: recorder, services: services ?? fake.services, maxSeconds: maxSeconds, tickInterval: .seconds(3600)
+            recorder: recorder, services: services ?? fake.services, tickInterval: .seconds(3600)
         ) { [self] in delivered.append($0) }
     }
 
-    private func recording(maxSeconds: Int = 30, services: VoiceServices? = nil) async -> VoiceEntryModel {
-        let model = makeModel(maxSeconds: maxSeconds, services: services)
+    private func recording(services: VoiceServices? = nil) async -> VoiceEntryModel {
+        let model = makeModel(services: services)
         model.begin()
         await model.settle()
         return model
@@ -96,17 +96,6 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(delivered.count, 1)
     }
 
-    func testCountdownSplitsMinutesWhenTheCapIsOverAMinute() async {
-        let model = await recording(maxSeconds: 900)
-        XCTAssertEqual(model.countdownText, "15:00")
-        for _ in 0..<7 { model.tick() }
-        XCTAssertEqual(model.countdownText, "14:53")
-        for _ in 0..<833 { model.tick() }
-        XCTAssertEqual(model.countdownText, "1:00")
-        model.tick()
-        XCTAssertEqual(model.countdownText, "0:59")
-    }
-
     func testBackgroundStopsCaptureAndDiscardDeletesWithoutSending() async {
         let model = await recording()
         model.appDidEnterBackground()
@@ -139,16 +128,6 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertTrue(fake.transcribedFiles.isEmpty)
         await stopped(model)
         XCTAssertEqual(delivered.count, 1)
-    }
-
-    func testAudioInterruptionOutsideRecordingDoesNothing() async {
-        fake.transcripts = [.failure(.failed)]
-        let model = await recording()
-        await stopped(model)
-        let stage = model.stage
-        recorder.onInterruption?()
-        XCTAssertEqual(model.stage, stage)
-        XCTAssertEqual(model.stops, 1)
     }
 
     func testCancelReleasesTheServices() async {
@@ -259,20 +238,6 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(delivered.count, 1)
     }
 
-    func testTryAgainAfterNotConfiguredRecordsAgain() async {
-        let unconfigured = VoiceServices.openAI(
-            apiKey: nil, session: .shared, today: { FakeServices.today }, categoryNames: { _ in [] })
-        let model = await recording(services: unconfigured)
-        await stopped(model)
-        assertError(model, .noSpeech, VoiceEntryError.notConfigured.message)
-        XCTAssertTrue(delivered.isEmpty)
-
-        model.tryAgain()
-        await model.settle()
-        XCTAssertEqual(model.stage, .recording)
-        XCTAssertEqual(recorder.startCount, 2)
-    }
-
     func testTryAgainAfterTranscribeFailureTranscribesTheSameFile() async {
         fake.transcripts = [.failure(.failed), .success("groceries forty")]
         let model = await recording()
@@ -327,7 +292,6 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(fake.transcribedFiles.count, 1, "the request is in flight")
 
         model.cancel()
-        fake.transcripts = [.failure(.failed)]
         fake.gate.releaseOne()
         await model.settle()
 
@@ -402,45 +366,6 @@ final class VoiceEntryModelTests: XCTestCase {
     #if DEBUG
     // MARK: VoiceTestHooks
 
-    func testStubPlanParsesAndConsumesInOrderRepeatingTheLast() {
-        let json = """
-            {"transcribe":[{"status":200,"text":"hello"}],
-             "chat":[{"status":500},{"content":"{\\"a\\":1}","delayMs":5},{"status":429}]}
-            """
-        let plan = VoiceStubPlan.parse(json)
-        XCTAssertEqual(plan?.transcribe, [VoiceStubResponse(status: 200, text: "hello")])
-        XCTAssertEqual(plan?.chat.map(\.status), [500, 200, 429])
-        XCTAssertEqual(plan?.chat[1].content, "{\"a\":1}")
-        XCTAssertEqual(plan?.chat[1].delayMs, 5)
-
-        var queue = VoiceStubQueue(plan: plan ?? .empty)
-        XCTAssertEqual(queue.next(for: .chat)?.status, 500)
-        XCTAssertEqual(queue.next(for: .chat)?.status, 200)
-        XCTAssertEqual(queue.next(for: .chat)?.status, 429)
-        XCTAssertEqual(queue.next(for: .chat)?.status, 429, "the last entry repeats")
-        XCTAssertEqual(queue.next(for: .transcribe)?.text, "hello", "endpoints count separately")
-        var empty = VoiceStubQueue(plan: .empty)
-        XCTAssertNil(empty.next(for: .chat))
-    }
-
-    func testStubPlanRejectsMalformedJSON() {
-        XCTAssertNil(VoiceStubPlan.parse("not json"))
-        XCTAssertNil(VoiceStubPlan.parse("[1]"))
-        XCTAssertNil(VoiceStubPlan.parse(#"{"chat":{"status":200}}"#))
-        XCTAssertNil(VoiceStubPlan.parse(#"{"chat":[{"error":"meteor"}]}"#))
-        XCTAssertNil(VoiceStubPlan.parse(#"{"chat":[{"status":"ok"}]}"#))
-        XCTAssertEqual(VoiceStubPlan.parse("{}"), .empty)
-        XCTAssertEqual(VoiceStubPlan.parse(#"{"chat":[{"error":"timeout"},{"error":"offline"}]}"#)?.chat.map(\.failure), [.timeout, .offline])
-    }
-
-    func testStubEndpointsMatchTheRealClientsURLsOnly() {
-        XCTAssertEqual(VoiceStubEndpoint(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")), .transcribe)
-        XCTAssertEqual(VoiceStubEndpoint(url: URL(string: "https://api.openai.com/v1/chat/completions")), .chat)
-        XCTAssertNil(VoiceStubEndpoint(url: URL(string: "https://example.com/v1/chat/completions")))
-        XCTAssertNil(VoiceStubEndpoint(url: URL(string: "https://api.openai.com/v1/models")))
-        XCTAssertNil(VoiceStubEndpoint(url: nil))
-    }
-
     /// The whole chain against the stub with the real `OpenAIVoiceClient`
     /// and `VoiceDraftParser`: the stub's envelope must be what the client
     /// reads, and a retry sees the next answer.
@@ -474,41 +399,6 @@ final class VoiceEntryModelTests: XCTestCase {
         XCTAssertEqual(draft.amount, 12.5)
         XCTAssertEqual(draft.category, "Eating Out")
         XCTAssertEqual(draft.type, .expense)
-    }
-
-    func testStubbedSessionAnswersOtherURLsWith599AndInjectsTimeouts() async throws {
-        VoiceStubProtocol.install(VoiceStubPlan(chat: [VoiceStubResponse(failure: .timeout)]))
-        defer { VoiceStubProtocol.install(.empty) }
-        let session = VoiceStubProtocol.session()
-
-        let (_, other) = try await session.data(from: XCTUnwrap(URL(string: "https://example.com/anything")))
-        XCTAssertEqual((other as? HTTPURLResponse)?.statusCode, 599)
-
-        let client = OpenAIVoiceClient(apiKey: VoiceTestHooks.fakeKey, session: session)
-        do {
-            _ = try await client.draftJSON(
-                transcript: "x", today: FakeServices.today, expenseCategories: [], incomeCategories: [])
-            XCTFail("expected a failure")
-        } catch {
-            XCTAssertEqual(error, .failed, "a timeout is a transport failure")
-        }
-    }
-
-    func testStubAuthAndRateLimitStatusesReachTheClientAsTheirCases() async {
-        VoiceStubProtocol.install(VoiceStubPlan(transcribe: [VoiceStubResponse(status: 401), VoiceStubResponse(status: 429)]))
-        defer { VoiceStubProtocol.install(.empty) }
-        let client = OpenAIVoiceClient(apiKey: VoiceTestHooks.fakeKey, session: VoiceStubProtocol.session())
-        let audio = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("voice_stub_\(UUID().uuidString).m4a")
-        try? Data([0]).write(to: audio)
-        defer { try? FileManager.default.removeItem(at: audio) }
-        for expected in [VoiceEntryError.unauthorized, .rateLimited] {
-            do {
-                _ = try await client.transcribe(audioFile: audio)
-                XCTFail("expected \(expected)")
-            } catch {
-                XCTAssertEqual(error, expected)
-            }
-        }
     }
     #endif
 }

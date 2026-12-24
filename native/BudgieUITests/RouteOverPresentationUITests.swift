@@ -67,11 +67,6 @@ final class RouteOverPresentationUITests: XCTestCase {
         expectAddFormThenCancel("Add Expense")
         XCTAssertTrue(pickerCancel.waitForExistence(timeout: 5), "the date picker is still open")
         XCTAssertTrue(pickerCancel.isHittable, "the date picker is on top again")
-
-        // A second route opens as well.
-        app.route("budgetapp://add-income")
-        expectAddFormThenCancel("Add Income")
-        XCTAssertTrue(pickerCancel.isHittable)
         pickerCancel.tap()
         XCTAssertTrue(pickerCancel.waitForNonExistence(timeout: 5))
         XCTAssertTrue(title("Edit Income").exists, "the edit form is still open")

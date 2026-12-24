@@ -210,10 +210,6 @@ struct BackupRestoreTests {
         #expect(Array(data.categories.map(\.id).prefix(before.count)) == before)
         #expect(Array(data.categories.map(\.name).suffix(2)) == ["Brand New", "Keep"])
         #expect(result.preferenceWrites.isEmpty)
-        #expect(plan.replacedSections == [
-            Section.transactions, Section.netWorthEntries, Section.categoryBudgetLimits, Section.savingsGoals,
-            Section.recurringTransactions,
-        ])
         #expect(result.themeMode == "dark")
         #expect(result.sections.map(\.0) == Section.all)
         // Pure: the current data is untouched.

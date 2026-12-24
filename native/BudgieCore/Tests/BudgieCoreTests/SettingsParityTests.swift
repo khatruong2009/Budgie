@@ -43,7 +43,6 @@ struct SettingsParityTests {
             let delay = SettingsOptions.lockTimeoutLabel(s.autoLockTimeoutSeconds)
             #expect((s.appLockEnabled ? "Lock after \(delay)" : "Require device authentication") == c["appLock"].string, "\(label) lock")
             #expect((s.appLockEnabled ? delay : nil) == c["lockDelay"].string, "\(label) delay row")
-            #expect(c["hideBalances"].string == "Mask amounts throughout the app")
         }
     }
 
@@ -58,17 +57,14 @@ struct SettingsParityTests {
             let name = c["name"].string!
 
             let currency = c["Currency"]
-            #expect(currency["title"].string == "Base currency")
             #expect(currency["rows"].array.map { $0["label"].string! } == SettingsOptions.currencies.map(\.label), "\(name)")
             #expect(currency["rows"].array.map { $0["checked"].bool! } == SettingsOptions.currencies.map { $0.value == s.baseCurrencyCode })
 
             let locale = c["Number format"]
-            #expect(locale["title"].string == "Number format")
             #expect(locale["rows"].array.map { $0["label"].string! } == SettingsOptions.locales.map(\.label), "\(name)")
             #expect(locale["rows"].array.map { $0["checked"].bool! } == SettingsOptions.locales.map { $0.value == s.localeOverride })
 
             let delay = c["Lock delay"]
-            #expect(delay["title"].string == "Lock delay")
             #expect(delay["rows"].array.map { $0["label"].string! } == SettingsOptions.lockDelays.map(\.label), "\(name)")
             #expect(delay["rows"].array.map { $0["checked"].bool! } == SettingsOptions.lockDelays.map { $0.value == s.autoLockTimeoutSeconds })
 

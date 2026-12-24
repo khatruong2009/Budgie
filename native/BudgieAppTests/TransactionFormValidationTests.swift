@@ -58,8 +58,7 @@ final class TransactionFormValidationTests: XCTestCase {
         draft.pick("Investment")
         draft.changeType(to: .expense, fallback: "General", keepCategory: false)
         draft.suggest(rule)
-        XCTAssertEqual(draft.category, "Groceries")
-        draft.apply()
+        XCTAssertEqual(draft.category, "Gift", "the applied choice is remembered for expenses")
         draft.changeType(to: .income, fallback: "Salary", keepCategory: true)
         XCTAssertEqual(draft.category, "Investment")
     }
@@ -83,6 +82,48 @@ final class TransactionFormValidationTests: XCTestCase {
         XCTAssertEqual(existing.tags, ["Holiday"])
     }
 
+    func testAnAppliedRuleOutlivesItsMatchAndCanStillBeUndone() {
+        let rule = CategorizationRuleRecord.make(id: "cafe", RuleDraft(
+            merchantPattern: "Cafe", transactionType: .expense, minimumAmount: 10, category: "Eating Out", tagIds: ["Work"]))
+        var draft = EntryRuleSelection(type: .expense, category: "Groceries", tags: ["Holiday"], protect: true)
+        draft.suggest(rule)
+        draft.apply()
+        // Retyping 17 as 25 passes through amounts the rule does not match.
+        draft.suggest(nil)
+        XCTAssertEqual(draft.category, "Eating Out")
+        XCTAssertEqual(draft.tags, ["Work"])
+        draft.suggest(rule)
+        XCTAssertEqual(draft.category, "Eating Out")
+        XCTAssertFalse(draft.canApply)
+        XCTAssertTrue(draft.canUndo)
+        // A later correction is kept by Undo, which restores the rest.
+        draft.pick("Travel")
+        draft.undo()
+        XCTAssertEqual(draft.category, "Travel")
+        XCTAssertEqual(draft.tags, ["Holiday"])
+        XCTAssertFalse(draft.canUndo)
+        // Another rule's row must not offer to undo this one.
+        draft.apply()
+        draft.suggest(CategorizationRuleRecord.make(id: "other", RuleDraft(
+            merchantPattern: "Cafe", transactionType: .expense, category: "Gift", tagIds: [])))
+        XCTAssertEqual(draft.category, "Eating Out")
+        XCTAssertFalse(draft.canUndo)
+        XCTAssertTrue(draft.canApply)
+    }
+
+    /// A voice draft heard as the wrong type keeps a category both types have.
+    func testTypeSwitchFallsBackToTheDraftsOwnCategoryWhenTheTypeHasIt() {
+        let income = ["Salary", "Investment", "Gift"], expense = ["General", "Groceries", "Gift"]
+        func fallback(_ own: (type: TransactionType, name: String)?, _ type: TransactionType) -> String {
+            TransactionFormView.fallbackCategory(own: own, type: type, names: type == .income ? income : expense)
+        }
+        XCTAssertEqual(fallback((.expense, "Gift"), .income), "Gift")
+        XCTAssertEqual(fallback((.income, "Gift"), .expense), "Gift")
+        XCTAssertEqual(fallback((.expense, "Groceries"), .income), "Salary")
+        XCTAssertEqual(fallback((.expense, "Archived"), .expense), "Archived")
+        XCTAssertEqual(fallback(nil, .expense), "General")
+    }
+
     func testDistinctTagSpellingsStayIndependentDuringManualCorrection() {
         let first = "caf\u{e9}"
         let second = "cafe\u{301}"
@@ -98,12 +139,6 @@ final class TransactionFormValidationTests: XCTestCase {
         XCTAssertEqual(draft.tags.count, 2)
         draft.undo()
         XCTAssertEqual(draft.tags.map { Array($0.utf16) }, [Array(second.utf16)])
-    }
-
-    func testMessages() {
-        XCTAssertEqual(TransactionFormView.AmountError.required.message, "Amount is required")
-        XCTAssertEqual(TransactionFormView.AmountError.invalid.message, "Please enter a valid number")
-        XCTAssertEqual(TransactionFormView.AmountError.notPositive.message, "Amount must be greater than 0")
     }
 
     func testRejected() {
@@ -149,11 +184,6 @@ final class TransactionFormPrefillTests: XCTestCase {
         XCTAssertEqual(TransactionFormView.prefillAmountText(-0.0), "", "-0.0 is not > 0: an empty field, like Flutter")
         XCTAssertEqual(TransactionFormView.prefillAmountText(-4), "")
         XCTAssertEqual(TransactionFormView.prefillAmountText(.nan), "")
-    }
-
-    func testAPrefilledAmountValidatesLikeTypedText() {
-        XCTAssertEqual(TransactionFormView.validateAmount(TransactionFormView.prefillAmountText(12.5)), .success(12.5))
-        XCTAssertEqual(TransactionFormView.validateAmount(TransactionFormView.prefillAmountText(0)), .failure(.required))
     }
 
     func testRuleTagsCollapseDuplicatesInOrder() {

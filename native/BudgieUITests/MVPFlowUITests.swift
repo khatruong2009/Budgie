@@ -13,16 +13,6 @@ final class MVPFlowUITests: XCTestCase {
         app.launch()
     }
 
-    /// Empties a focused field one delete at a time. Not the edit menu's
-    /// Select All: that needs a long press to raise a system menu within a
-    /// short wait, and a late menu would leave the old amount in place.
-    private func clear(_ field: XCUIElement) {
-        for _ in 0..<20 {
-            guard let value = field.value as? String, !value.isEmpty, value != field.placeholderValue else { return }
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
-        }
-    }
-
     func testCoreFlow() throws {
         XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 20))
         for name in ["Worth", "Goals", "Spend", "Flow"] {
@@ -53,7 +43,7 @@ final class MVPFlowUITests: XCTestCase {
         let editAmount = app.textFields["Amount"]
         XCTAssertTrue(editAmount.waitForExistence(timeout: 5))
         editAmount.tap()
-        clear(editAmount)
+        editAmount.clearText()
         editAmount.typeSettled("20")
         XCTAssertEqual(editAmount.value as? String, "20")
         app.buttons["form.update"].tapSettled()
@@ -84,26 +74,8 @@ final class MVPFlowUITests: XCTestCase {
         dark.tap()
         XCTAssertTrue(dark.wait(for: \.isSelected, toEqual: true, timeout: 5), "Dark selected")
 
-        // Add an income from the add button's form, then delete it from SEE ALL.
-        app.goToHomeRoot()
-        app.buttons["Add transaction"].tap()
-        XCTAssertTrue(app.textFields["Amount"].waitForExistence(timeout: 5))
-        app.buttons["Income"].firstMatch.tapSettled()
-        app.textFields["Amount"].enterText("5")
-        app.textFields["Description"].enterText("To delete")
-        app.buttons["form.add"].tapSettled()
-        app.buttons["See all transactions"].firstMatch.tap()
-        let doomed = app.buttons.containing(NSPredicate(format: "label CONTAINS 'To delete'")).firstMatch
-        XCTAssertTrue(doomed.waitForExistence(timeout: 5))
-        doomed.swipeLeft()
-        let confirm = app.alerts["Delete Transaction"].buttons["Delete"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.tap()
-        XCTAssertTrue(doomed.waitForNonExistence(timeout: 5))
-
         // Settings last (they change how every amount above is formatted),
         // so ui_flow.sh's Dart check reads a non-default appSettings section.
-        app.openSettings()
         let currency = app.buttons["settings.currency"]
         XCTAssertTrue(currency.waitForExistence(timeout: 5))
         currency.tap()

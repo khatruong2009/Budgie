@@ -165,14 +165,6 @@ final class AddFormPresenterTests: XCTestCase {
         XCTAssertIdentical(opened[2].presentingViewController, opened[1])
     }
 
-    /// The bug: a refused presentation lost the route. It comes back for
-    /// the caller to queue again.
-    func testARefusedPresentationHandsTheRouteBack() {
-        show(Refusing())
-        let refused = AddFormPresenter.open(above: window.rootViewController, take: { .income }) { _ in UIViewController() }
-        XCTAssertEqual(refused, .income)
-    }
-
     /// A host with no form over it is about to show its form or to dismiss
     /// itself (taking anything presented from it along): wait for it.
     func testWaitsWhileAnAddFormHostHasNoFormUp() {

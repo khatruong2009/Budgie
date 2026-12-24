@@ -86,8 +86,10 @@ private func records(_ fixture: J, calendar: DartCalendar) -> [TransactionRecord
     return values.map { TransactionRecord.parse($0, calendar: calendar, newID: { "unused" })! }
 }
 
-/// A filter built the way the harness's `FilterSpec.state` builds Dart's.
-private func filter(_ spec: J, calendar: DartCalendar) -> TransactionFilter {
+/// A filter built the way the harness's `FilterSpec.state` builds Dart's,
+/// with the amount bounds Dart parsed.
+private func filter(_ fixture: J, calendar: DartCalendar) -> TransactionFilter {
+    let spec = fixture["spec"]
     var filter = TransactionFilter()
     filter.searchText = spec["search"].string!
     filter.kind = TransactionFilter.Kind(rawValue: spec["type"].string!)!
@@ -97,8 +99,8 @@ private func filter(_ spec: J, calendar: DartCalendar) -> TransactionFilter {
         let day = calendar.date(pick["y"].int!, pick["m"].int!, pick["d"].int!)
         if pick["isStart"].bool! { filter.setFrom(day) } else { filter.setTo(day) }
     }
-    filter.minAmount = TransactionFilter.parseAmount(spec["minText"].string!)
-    filter.maxAmount = TransactionFilter.parseAmount(spec["maxText"].string!)
+    filter.minAmount = bits(fixture["min"])
+    filter.maxAmount = bits(fixture["max"])
     return filter
 }
 
@@ -133,7 +135,7 @@ struct FlowParityTests {
         same(index.categoryNames, fixture["categoryOptions"].array.map(\.string!), "\(context) category options")
 
         // Row strings (subtitle, amount), newest first.
-        let rowTexts = index.newestFirst.map { [$0.flowSubtitle, $0.flowAmountText(formatter)] }
+        let rowTexts = index.newestFirst.map { ["\($0.record.category) \u{00B7} \(DartDateFormat.MMMd($0.record.date))", $0.flowAmountText(formatter)] }
         if fixture["rowTexts"].value != nil {
             let want = fixture["rowTexts"].array.map { $0.array.map(\.string!) }
             #expect(want.count == rowTexts.count, "\(context) row texts")
@@ -159,9 +161,8 @@ struct FlowParityTests {
                 #expect(window.map { $0.month.toIso8601String() } == view["window"].array.map(\.string!), "\(here) window")
                 let metrics = CashFlowMath.metrics(window)
                 #expect(hex(metrics.avgSaved) == view["avgSaved"].string && hex(metrics.savingsRate) == view["savingsRate"].string, "\(here) metrics")
-                #expect(CashFlowMath.avgSavedText(metrics.avgSaved, formatter: formatter) == view["avgText"].string, "\(here) avg text")
                 #expect(CashFlowMath.savingsRateText(metrics.savingsRate) == view["rateText"].string, "\(here) rate text")
-                #expect(metrics.avgSavedIsPositive == view["avgIsPositive"].bool && metrics.savingsRateIsPositive == view["rateIsPositive"].bool)
+                #expect(metrics.savingsRateIsPositive == view["rateIsPositive"].bool)
 
                 for want in view["bars"].array {
                     let width = bits(want["availableWidth"])!
@@ -175,7 +176,6 @@ struct FlowParityTests {
                         #expect(hex(bar.height) == wantBar["height"].string && hex(bar.top) == wantBar["top"].string, "\(b) geometry")
                         #expect(bar.isPositive == wantBar["isPositive"].bool && bar.isCurrent == wantBar["isCurrent"].bool, "\(b) flags")
                         #expect(bar.monthLabel == wantBar["label"].string, "\(b) label")
-                        #expect(CashFlowMath.badgeText(bar.entry.net, formatter: formatter) == wantBar["badge"].string, "\(b) badge")
                     }
                 }
 
@@ -186,8 +186,6 @@ struct FlowParityTests {
                     #expect(detail.title == want["title"].string, "\(here) detail title")
                     #expect(detail.incomeText(formatter) == want["income"].string, "\(here) detail income")
                     #expect(detail.expensesText(formatter) == want["expenses"].string, "\(here) detail expenses")
-                    #expect(detail.netText(formatter) == want["net"].string, "\(here) detail net")
-                    #expect(detail.netIsPositive == want["netIsPositive"].bool)
                 }
             }
 
@@ -195,7 +193,6 @@ struct FlowParityTests {
             let wantYoY = selection["yoy"]
             #expect(yoy.currentMonth.toIso8601String() == wantYoY["currentMonth"].string, "\(at) yoy month")
             #expect(yoy.previousMonth.toIso8601String() == wantYoY["previousMonth"].string)
-            #expect(yoy.headerText == wantYoY["header"].string, "\(at) yoy header")
             for (row, want) in [(yoy.income, wantYoY["income"]), (yoy.expenses, wantYoY["expenses"])] {
                 #expect(hex(row.current) == want["current"].string && hex(row.previous) == want["previous"].string, "\(at) yoy values")
                 #expect(row.delta.map(hex) == want["delta"].string, "\(at) yoy delta")
@@ -218,10 +215,9 @@ struct FlowParityTests {
         let results = fixture["filters"].array
         #expect(results.count == specs.count)
         for (spec, want) in zip(specs, results) {
-            let f = filter(spec["spec"], calendar: calendar)
+            let f = filter(spec, calendar: calendar)
             let here = "\(context) filter \(spec["spec"].value.map { DartJSON.encodeString($0) } ?? "")"
             same(f.query, spec["query"].string!, "\(here) query")
-            #expect(f.minAmount.map(hex) == spec["min"].string && f.maxAmount.map(hex) == spec["max"].string, "\(here) amounts")
             #expect(f.from?.toIso8601String() == spec["start"].string && f.to?.toIso8601String() == spec["end"].string, "\(here) dates")
             #expect(f.isActive == spec["isActive"].bool, "\(here) active")
             same(f.signature, spec["signature"].string!, "\(here) signature")
@@ -242,7 +238,6 @@ struct FlowParityTests {
             #expect(TransactionFilter.countText(matches: matches.count, total: index.newestFirst.count) == texts["count"].string, "\(here) count text")
             #expect(summary.incomeText(formatter) == texts["income"].string, "\(here) income pill")
             #expect(summary.expensesText(formatter) == texts["expenses"].string, "\(here) expenses pill")
-            #expect(summary.netText(formatter) == texts["net"].string, "\(here) net pill")
             var pages = FilterPagination()
             pages.sync(f)
             let showing = pages.hasMore(matches.count)
@@ -265,11 +260,9 @@ struct FlowParityTests {
         }
     }
 
-    @Test("percent deltas, metric strings, amount parsing and fl_chart curves")
+    @Test("percent deltas, metric strings and fl_chart curves")
     func formulas() throws {
         let fixture = try Fixtures.json("flow/formulas.json")
-        let formatter = MoneyFormatter()
-
         let deltas = fixture["deltas"].array
         #expect(deltas.count > 100)
         for want in deltas {
@@ -281,24 +274,7 @@ struct FlowParityTests {
         for want in fixture["metricTexts"].array {
             let value = bits(want["value"])!
             #expect(CashFlowMath.savingsRateText(value) == want["rateText"].string, "rate \(value)")
-            #expect(CashFlowMath.avgSavedText(value, formatter: formatter) == want["avgText"].string, "avg \(value)")
-            #expect(CashFlowMath.badgeText(value, formatter: formatter) == want["badge"].string, "badge \(value)")
         }
-
-        // Dart keeps NaN and infinities from double.tryParse; Swift drops
-        // them (PARITY_GAPS). Every finite result is bit-identical.
-        var nonFinite = 0
-        for want in fixture["amounts"].array {
-            let text = want["text"].string!
-            let parsed = TransactionFilter.parseAmount(text)
-            if want["result"].isNull || want["isFinite"].bool == true {
-                #expect(parsed.map(hex) == want["result"].string, "amount \(text)")
-            } else {
-                nonFinite += 1
-                #expect(parsed == nil, "amount \(text) is not finite in Dart and rejected in Swift")
-            }
-        }
-        #expect(nonFinite == 4)
 
         for curve in fixture["curves"].array {
             expectCurve(nets: curve["values"].array.map { bits($0)! }, size: curve["size"], curve, "curve")

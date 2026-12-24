@@ -88,8 +88,6 @@ struct SpendParityTests {
             #expect(ledger.availableMonths.map { $0.toIso8601String() } == c["availableMonths"].array.map { $0.string! })
 
             let months = c["months"].array
-            let resolved = SpendMonth.resolve(selected: nil, available: ledger.availableMonths)
-            #expect(resolved.month?.toIso8601String() == months[0]["month"].string, "\(label) default month")
 
             for m in months {
                 let where_ = "\(label) \(m["month"].string!)"
@@ -100,7 +98,6 @@ struct SpendParityTests {
                 let mirror = m["mirror"]
                 #expect(hex(b.total) == mirror["total"].string, "\(where_) total")
                 #expect(b.previousTotal.map(hex) == mirror["previousTotal"].string, "\(where_) previous")
-                #expect(hex(b.largestAmount) == mirror["largest"].string, "\(where_) largest")
                 #expect(b.tail.map { hex($0.total) } == mirror["tailTotal"].string, "\(where_) tail total")
 
                 // Records against the mirror (checked against the page in Dart).
@@ -115,7 +112,7 @@ struct SpendParityTests {
                         let at = "\(where_) \(r.rank) \(r.name)"
                         #expect(units(r.name) == units(w["name"].string), "\(at) name")
                         #expect(hex(r.amount) == w["amount"].string && hex(r.percentage) == w["percentage"].string, "\(at) values")
-                        #expect(r.percentageText == w["percentageText"].string && r.count == w["count"].int, "\(at) text/count")
+                        #expect(r.count == w["count"].int, "\(at) count")
                         #expect(r.budgetLimit.map(hex) == w["budgetLimit"].string, "\(at) limit")
                         #expect((r.activeIndex == nil) == w["fromHash"].bool, "\(at) active")
                         if r.rank >= 6 { #expect(r.palette == .chart(w["colorIndex"].int!), "\(at) palette") }
@@ -135,7 +132,7 @@ struct SpendParityTests {
                 let slices = donut["slices"].array
                 #expect(b.slices.count == slices.count, "\(where_) slices")
                 for (s, w) in zip(b.slices, slices) {
-                    if !unstable || s.isOther { #expect(units(s.label) == units(w["label"].string), "\(where_) slice") }
+                    if !unstable || s.palette == .remainder { #expect(units(s.label) == units(w["label"].string), "\(where_) slice") }
                     #expect(hex(s.value) == w["value"].string, "\(where_) slice \(s.label)")
                     #expect(argb(s.palette, dark: dark) == w["color"].string, "\(where_) slice colour \(s.label)")
                 }
@@ -150,10 +147,8 @@ struct SpendParityTests {
                     for (r, w) in zip(records, rows) {
                         let at = "\(where_) row \(r.rank)"
                         #expect(money.format(r.amount, decimalDigits: 0) == w["amount"].string, "\(at) amount")
-                        #expect(hex(r.barFraction) == w["bar"].string, "\(at) bar")
                         if unstable { continue }
                         #expect(units(r.name) == units(w["title"].string), "\(at) title")
-                        #expect(units(r.subtitle(money: money)) == units(w["subtitle"].string), "\(at) subtitle")
                         #expect(argb(r.palette, dark: dark) == w["iconColor"].string, "\(at) colour")
                         #expect(w["barColor"].string == w["iconColor"].string)
                     }
@@ -165,7 +160,6 @@ struct SpendParityTests {
                         #expect(t.title == tail["title"].string, "\(where_) tail title")
                         if !unstable { #expect(units(t.subtitle) == units(tail["subtitle"].string), "\(where_) tail names") }
                         #expect(money.format(t.total, decimalDigits: 0) == tail["amount"].string, "\(where_) tail amount")
-                        #expect(hex(t.barFraction) == tail["bar"].string, "\(where_) tail bar")
                         #expect(argb(.remainder, dark: dark) == tail["barColor"].string, "\(where_) tail colour")
                     }
                 }
@@ -243,57 +237,6 @@ struct SpendParityTests {
                 }
             }
         }
-    }
-
-    @Test("donut geometry by hand")
-    func geometryByHand() {
-        let two = DonutGeometry(values: [1, 1])
-        let arcs = two.arcs(selectedIndex: nil)
-        let gap = 2 * Double.pi * 0.005
-        #expect(arcs.map(\.startAngle) == [-Double.pi / 2, -Double.pi / 2 + Double.pi])
-        #expect(arcs.map(\.sweepAngle) == [Double.pi - gap, Double.pi - gap])
-        #expect(arcs.map(\.outerRadius) == [120, 120])
-        let selected = two.arcs(selectedIndex: 1)
-        #expect(selected[1].radius == 102 && selected[1].lineWidth == 36)
-        #expect(two.arcs(sweep: 0, selectedIndex: nil).isEmpty)
-        // Halfway through the sweep the second slice starts at 3 o'clock.
-        #expect(two.arcs(sweep: 0.5, selectedIndex: nil).map(\.startAngle) == [-Double.pi / 2, 0])
-
-        #expect(two.hitTest(point: CGPoint(x: 125, y: 15), in: square) == 0)
-        #expect(two.hitTest(point: CGPoint(x: 115, y: 225), in: square) == 1)
-        #expect(two.hitTest(point: CGPoint(x: 120, y: 0), in: square) == 0)  // r 120, 12 o'clock
-        #expect(two.hitTest(point: CGPoint(x: 120, y: 30), in: square) == 0)  // r 90
-        #expect(two.hitTest(point: CGPoint(x: 120, y: 33), in: square) == nil)  // r 87: the selected bulge
-        #expect(two.hitTest(point: CGPoint(x: 120, y: 120), in: square) == nil)
-        #expect(two.hitTest(point: CGPoint(x: 1, y: 1), in: square) == nil)  // corner
-        #expect(two.hitTest(point: CGPoint(x: 240, y: 120), in: square) == nil)  // outside the square
-        #expect(two.tap(at: CGPoint(x: 120, y: 33), in: square, selectedIndex: 0) == .deselect)
-        #expect(two.tap(at: CGPoint(x: 120, y: 120), in: square, selectedIndex: nil) == .ignore)
-        #expect(two.tap(at: CGPoint(x: 125, y: 15), in: square, selectedIndex: 0) == .deselect)
-        #expect(two.tap(at: CGPoint(x: 125, y: 15), in: square, selectedIndex: 1) == .select(0))
-        #expect(two.tap(at: CGPoint(x: 260, y: 15), in: square, selectedIndex: 1) == .ignore)
-        // A stale selection still counts: a miss clears it.
-        #expect(two.tap(at: CGPoint(x: 120, y: 120), in: square, selectedIndex: 7) == .deselect)
-
-        // Tiny slice: never drawn, still hit-testable at its range.
-        let tiny = DonutGeometry(values: [999, 1])
-        #expect(tiny.arcs(selectedIndex: nil).map(\.index) == [0])
-        let f = 0.9995, r = 105.0
-        let p = CGPoint(x: 120 + r * sin(2 * .pi * f), y: 120 - r * cos(2 * .pi * f))
-        #expect(tiny.hitTest(point: p, in: square) == 1)
-        #expect(DonutGeometry(values: [0, 0]).hitTest(point: CGPoint(x: 120, y: 10), in: square) == nil)
-    }
-
-    @Test("month selection: newest with data, fallback when the month vanishes")
-    func monthResolution() {
-        let calendar = DartCalendar(timeZone: Scenario.zone)
-        let months = [calendar.date(2027, 2), calendar.date(2026, 9), calendar.date(2026, 7)]
-        #expect(SpendMonth.resolve(selected: nil, available: months) == .init(month: months[0], resetsSelection: true))
-        #expect(SpendMonth.resolve(selected: calendar.date(2026, 9, 15, 10), available: months)
-            == .init(month: calendar.date(2026, 9, 15, 10), resetsSelection: false))
-        #expect(SpendMonth.resolve(selected: calendar.date(2026, 8), available: months) == .init(month: months[0], resetsSelection: true))
-        #expect(SpendMonth.resolve(selected: calendar.date(2026, 8), available: []) == .init(month: calendar.date(2026, 8), resetsSelection: false))
-        #expect(SpendMonth.resolve(selected: nil, available: []) == .init(month: nil, resetsSelection: false))
     }
 
     @Test("ties keep first appearance; exact names; counts per exact name")

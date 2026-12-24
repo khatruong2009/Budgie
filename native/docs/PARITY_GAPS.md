@@ -645,7 +645,8 @@ available; the status column records how it matches Flutter.
   Manual tag choices survive a type switch. The new type re-evaluates
   the existing matcher on the description and amount. Editing preserves
   the original category and tags until an explicit change. Apply opts
-  into the suggestion, and Undo restores the previous choices.
+  into the suggestion and keeps it when the text stops matching; Undo
+  restores the previous choices.
 - Transaction form: the amount icon is the base currency's symbol (Flutter
   always shows `$`); the wheel tiles use the danger/income tokens (Flutter
   uses fixed #EF4444/#10B981 in both themes); tags are redesign pill chips
@@ -700,12 +701,10 @@ available; the status column records how it matches Flutter.
   gated, and dropped while a voice flow is already up, like them.
 - Home Recent activity: a row opens its edit form like SEE ALL's rows
   (Flutter's rows are not tappable).
-- Home spend gauge: under Reduce Motion a changed value jumps (Flutter
-  only skips the first fill and still animates changes).
-- Home accessibility: the gauge reads "Spent X of Y income" and the year
-  stepper's buttons are labelled; a recent-activity row's VoiceOver label
-  is the description ("Transaction" when empty) with the rest as its
-  value, which reads the same as Flutter's single label.
+- Home accessibility: the year stepper's buttons are labelled; a
+  recent-activity row's VoiceOver label is the description ("Transaction"
+  when empty) with the rest as its value, which reads the same as Flutter's
+  single label.
 - Category icons: a transaction, template or budget row finds its
   category's icon by name case-insensitively, archived definitions
   included (`categoryInfo(named:type:)`). Flutter reads its active
@@ -1333,7 +1332,7 @@ pale chart colour towards the primary text colour until it reaches 4.5:1 on
 its own tint (the Spend drill-in chips and the Worth history Asset /
 Liability chip). The redesign (W4) left no strongly tinted cards, so their
 `textSecondaryOnTint` was removed and that text uses `textSecondary`.
-`BudgieAppTests/ColorContrastTests` asserts every pair below.
+`BudgieAppTests/ColorContrastTests` asserts the pairs whose tokens are still in use.
 
 | Token | Mode | Flutter / old | New | Pair | Ratio before | Ratio after |
 |---|---|---|---|---|---|---|
@@ -1383,7 +1382,7 @@ the copy changes listed here.
   mode (near-black, mint, coral, lilac). The values in "Colour tokens meet
   WCAG AA" above are superseded; the AA rule still holds and
   `ColorContrastTests` checks the new values. The chart and Spend rank
-  palettes are new too (`SpendPaletteTests`), in Flutter's slot order.
+  palettes are new too, in Flutter's slot order.
 - **No glows.** Glows, text glows, halos, the hero blur and the glow
   underlay on chart lines are gone; cards are flat with a 1pt border and a
   22pt radius. The add button keeps a soft drop shadow.

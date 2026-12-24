@@ -3,8 +3,7 @@ import Foundation
 /// Savings goals, ported from `SavingsGoal` (savings_goal.dart), the goal
 /// mutations of `TransactionModel` (transaction_model.dart 868-963) and the
 /// private helpers of `SavingsGoalsPage` (savings_goals_page.dart: sort
-/// 154-162, status 246-267, pace copy 271-281, summary 620-631, allocation
-/// 345-367).
+/// 154-162, status 246-267, summary 620-631, allocation 345-367).
 ///
 /// Dart rewrites the whole `savingsGoals` list from `toJson` on every save.
 /// Here only the edited rows are patched, and in an edited row only the keys
@@ -262,23 +261,6 @@ public enum SavingsGoalText {
     /// The ring centre: `42%`.
     public static func percent(_ goal: SavingsGoalRecord) -> String { "\(goal.progressPercent)%" }
 
-    /// `_paceCopyFor`: `Nov 30 · $360/mo keeps you on pace`, or when behind
-    /// (overdue included) `Nov 30 · bump to $435/mo to catch up`.
-    public static func pace(_ goal: SavingsGoalRecord, now: DartDateTime, calendar: DartCalendar, formatter: MoneyFormatter) -> String {
-        let date = DartDateFormat.MMMd(goal.targetDate)
-        let monthly = formatter.format(goal.suggestedMonthlyContribution(now: now), decimalDigits: 0)
-        if goal.status(now: now, calendar: calendar) == .behind {
-            return "\(date) \u{00B7} bump to \(monthly)/mo to catch up"
-        }
-        return "\(date) \u{00B7} \(monthly)/mo keeps you on pace"
-    }
-
-    /// A completed card: `Fully funded on Nov 30 — nice work` (the
-    /// completion stamp, else the target date).
-    public static func fullyFunded(_ goal: SavingsGoalRecord) -> String {
-        "Fully funded on \(DartDateFormat.MMMd(goal.completedAt ?? goal.targetDate)) \u{2014} nice work"
-    }
-
     /// The summary ring: `42%`.
     public static func summaryPercent(_ summary: SavingsGoalsSummary) -> String { "\(summary.percent)%" }
 
@@ -289,12 +271,6 @@ public enum SavingsGoalText {
 }
 
 extension FinancialData {
-    /// The readable goal with this id (the first, if ids repeat).
-    // Test-only: checked against Fixtures/goals
-    public func savingsGoal(id: String) -> SavingsGoalRecord? {
-        goalRows.lazy.compactMap(\.record).first { DartString.equal($0.id, id) }
-    }
-
     /// `addSavingsGoal`: nil (nothing to write) for a blank name or a target
     /// that is not a positive finite number. The target date becomes its
     /// local midnight (`DateTime(y, m, d)`); the goal is appended.

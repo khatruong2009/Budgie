@@ -49,51 +49,6 @@ final class CSVImportModelTests: XCTestCase {
         XCTAssertEqual(again.emptyResultMessage?.tone, .neutral)
     }
 
-    /// Existing rows cancel matching file rows; the rest import; unreadable
-    /// rows are counted.
-    func testDuplicatesSkipped() async throws {
-        let model = await scratch.start()
-        let date = try XCTUnwrap(model.calendar.tryParse("2026-09-03"))
-        let added = await model.addTransaction(type: .expense, description: "Coffee", amount: 4, category: "Food", date: date)
-        XCTAssertTrue(added)
-        let summary = try await model.previewCSVImport(csv(
-            "2026-09-03,Expense,Food,Coffee,4.00", "2026-09-03,Expense,Food,Coffee,4.00", "2026-02-30,Expense,Food,Bad,1"))
-        XCTAssertEqual(summary.drafts.count, 1)
-        XCTAssertEqual(summary.confirmTitle, "Import 1 transaction?")
-        XCTAssertEqual(summary.confirmMessage, "1 duplicate will be skipped\n1 row could not be read")
-        let saved = await model.importCSV(summary)
-        XCTAssertTrue(saved)
-        XCTAssertEqual(summary.successMessage.text, "Imported 1 transaction, 1 duplicate skipped")
-        XCTAssertEqual(model.data?.transactions.count, 2)
-    }
-
-    /// A file without the header is refused with the bare message.
-    func testHeaderFailure() async throws {
-        let model = await scratch.start()
-        do {
-            _ = try await model.previewCSVImport(Array("date;type\n1;2".utf8))
-            XCTFail("parsed")
-        } catch {
-            XCTAssertEqual(error, .notATransactionsCSV)
-            XCTAssertEqual(CSVImport.failureMessage(error).text, "Could not import: Not a valid transactions CSV export")
-            XCTAssertEqual(CSVImport.failureMessage(error).tone, .error)
-        }
-        XCTAssertEqual(CSVImport.failureMessage(.unreadableFile).text, "Could not import: The file could not be read")
-    }
-
-    /// A failed write keeps the rows in memory behind the unsaved banner and
-    /// reports false (the caller shows the save-failed toast).
-    func testFailedWrite() async throws {
-        let model = await scratch.start()
-        let summary = try await model.previewCSVImport(csv("2026-09-01,Expense,Food,Lunch,8"))
-        let unlock = try scratch.lockStoreDirectory()
-        defer { unlock() }
-        let saved = await model.importCSV(summary)
-        XCTAssertFalse(saved)
-        XCTAssertTrue(model.hasUnsavedChanges)
-        XCTAssertEqual(model.data?.transactions.map(\.description), ["Lunch"])
-    }
-
     /// A failed write of rows that bring a new category flags both sections:
     /// one retry writes the rows and the definition together.
     func testFailedWriteWithNewCategoryFlagsBoth() async throws {

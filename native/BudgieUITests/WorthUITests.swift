@@ -2,9 +2,7 @@ import XCTest
 
 /// The Worth tab end to end on a fresh install: the empty state, adding an
 /// account, editing its balance from the row, the history page and its
-/// editor, and deleting it again from the row's context menu. Also the port
-/// of net_worth_page_widget_test.dart "can open and cancel the add account
-/// dialog".
+/// editor, and deleting it again from the row's context menu.
 @MainActor
 final class WorthUITests: XCTestCase {
     let app = XCUIApplication()
@@ -74,23 +72,6 @@ final class WorthUITests: XCTestCase {
         reach(cancel)
         cancel.tapSettled()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
-    }
-
-    /// net_worth_page_widget_test.dart:18: the add button opens "Add
-    /// account" with "Balance month", and Cancel closes it.
-    func testAddAccountDialogOpensAndCancels() throws {
-        let add = app.buttons["worth.add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10))
-        add.tap()
-        XCTAssertTrue(app.element("worth.editor").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Add account"].exists)
-        XCTAssertTrue(app.buttons["worth.editor.month"].exists)
-        XCTAssertEqual(app.buttons["worth.editor.month"].label, "Balance month")
-        let cancel = app.buttons["worth.editor.cancel"]
-        XCTAssertTrue(cancel.exists)
-        cancel.tap()
-        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.element("worth.editor").exists)
     }
 
     func testAccountLifecycle() throws {

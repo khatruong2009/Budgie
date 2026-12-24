@@ -94,16 +94,6 @@ final class InsightModelTests: XCTestCase {
         XCTFail("timed out: \(message)", file: file, line: line)
     }
 
-    func testTheFirstCardsAreReadyWithTheData() async throws {
-        try await seed()
-        let model = scratch.makeModel()
-        await model.start()
-        XCTAssertEqual(model.phase, .ready)
-        XCTAssertEqual(model.insights.map(\.id), [paceID, duplicateID], "urgent first, then warning")
-        XCTAssertEqual(model.insights.first?.headline, "Groceries is ahead of budget pace")
-        XCTAssertEqual(model.insights.last?.explanation, "Corner Cafe appears more than once with the same amount and date.")
-    }
-
     /// Dismiss: the card goes at once, the sorted list is written as a
     /// string list (never the store), and later launches keep it hidden.
     func testDismissHidesTheCardForGood() async throws {
@@ -154,19 +144,6 @@ final class InsightModelTests: XCTestCase {
         let relaunched = scratch.makeModel()
         await relaunched.start()
         XCTAssertEqual(relaunched.insights.map(\.id), [duplicateID])
-    }
-
-    /// A snooze stored by either app whose time has passed no longer hides
-    /// its card; one still running does.
-    func testAnEndedSnoozeShowsTheCardAgain() async throws {
-        try await seed()
-        let now = calendar.now()
-        preferences.set(
-            .string("{\"\(paceID)\":\"\(now.adding(days: -1).toIso8601String())\",\"\(duplicateID)\":\"\(now.adding(days: 29).toIso8601String())\"}"),
-            forKey: PreferenceKey.localInsightsSnoozed)
-        let model = scratch.makeModel()
-        await model.start()
-        XCTAssertEqual(model.insights.map(\.id), [paceID])
     }
 
     /// Three identical rows give two cards with one id (Flutter shows both);

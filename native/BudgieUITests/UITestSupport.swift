@@ -121,7 +121,8 @@ extension XCUIApplication {
     /// A tab's root page: selects the tab, then pops pushed pages until
     /// `marker` (an identifier that only the root has) shows.
     func goToTabRoot(_ tab: String, marker: String) {
-        tabBars.buttons[tab].tap()
+        // A sheet that is still closing covers the bar.
+        tabBars.buttons[tab].tapSettled()
         var pops = 0
         while !element(marker).waitForExistence(timeout: 1) && pops < 4 {
             if tab == "Flow", buttons["flow.add"].exists { return }

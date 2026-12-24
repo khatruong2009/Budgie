@@ -4,8 +4,8 @@ import XCTest
 /// and remove a monthly limit through the pickers and the limit sheet), the
 /// safe-to-spend breakdown sheet, the month pill with its year stepper and
 /// wheel, the add button's long press (the quick-expense category sheet) and
-/// the SEE ALL list's month strip with a swipe delete. Also the settings
-/// gear's 44pt tap area.
+/// the SEE ALL list's month strip, search and dates with a swipe delete.
+/// Also the settings gear's 44pt tap area.
 ///
 /// Regression group: sim B (Backup + CSVImport first, then Categories, Goals,
 /// this class, RouteOverPresentation, TagsRules, Worth, WorthGoalsDepth). It
@@ -242,10 +242,8 @@ final class HomeUITests: XCTestCase {
     }
 
     /// Long-pressing the add button opens the quick-expense categories;
-    /// choosing Health opens the expense form on Health, which saves.
+    /// choosing Health opens the expense form on Health.
     func testQuickExpenseFromTheAddButtonLongPress() throws {
-        let description = "\(suffix) quick"
-        cleanUp = { self.app.deleteTransactions(containing: self.suffix) }
         app.goToHomeRoot()
         let fab = app.buttons["Add transaction"]
         XCTAssertTrue(fab.waitForExistence(timeout: 10))
@@ -262,16 +260,6 @@ final class HomeUITests: XCTestCase {
         let category = app.formCategory
         XCTAssertTrue(category.waitForExistence(timeout: 5))
         XCTAssertEqual(category.value as? String, "Health")
-        let amount = app.textFields["Amount"]
-        amount.enterText("4.56")
-        app.textFields["Description"].enterText(description)
-        app.buttons["form.add"].tapSettled()
-        XCTAssertTrue(amount.waitForNonExistence(timeout: 10))
-
-        let row = app.buttons.matching(NSPredicate(format: "label == %@", description)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the new row on Home")
-        XCTAssertTrue((row.value as? String ?? "").contains("Health"), "\(String(describing: row.value))")
-        XCTAssertTrue((row.value as? String ?? "").contains("$4.56"), "\(String(describing: row.value))")
     }
 
     /// The shortcuts sit next to the category menu so the decimal
@@ -380,8 +368,10 @@ final class HomeUITests: XCTestCase {
     }
 
     /// SEE ALL: the month strip lists the months with rows, tapping a chip
-    /// switches the list, and a swipe deletes a row with its toast. Also the
-    /// "Added to <month>" toast for a row dated outside the month on screen.
+    /// switches the list, a search keeps its query when the dates change, and
+    /// a swipe deletes a row with its toast. None of it moves Home's month.
+    /// Also the "Added to <month>" toast for a row dated outside the month on
+    /// screen.
     func testSeeAllMonthStripAndSwipeDelete() throws {
         let now = "\(suffix) now"
         let old = "\(suffix) old"
@@ -420,6 +410,18 @@ final class HomeUITests: XCTestCase {
         XCTAssertTrue(nowRow.waitForExistence(timeout: 5), "this month's row is back")
         XCTAssertFalse(oldRow.exists)
 
+        // A search looks in the month on screen; All dates keeps the query.
+        let search = app.textFields["flow.all.search"]
+        let count = app.element("flow.all.count")
+        search.enterText(suffix)
+        app.buttons["ledger.done"].tapSettled()
+        XCTAssertTrue(count.waitUntil("label BEGINSWITH %@", ["1 of "]), "this month only: \(count.label)")
+        app.buttons["flow.all.month"].tapSettled()
+        app.buttons.matching(NSPredicate(format: "identifier == 'flow.all.option' AND label == 'All dates'")).firstMatch
+            .tapSettled()
+        XCTAssertTrue(count.waitUntil("label BEGINSWITH %@", ["2 of "]), "both months: \(count.label)")
+        XCTAssertTrue(summary.waitForLabel("Net -$45.00"), summary.label)
+
         // Swipe left, confirm: the row and its toast.
         nowRow.swipeLeft()
         let confirm = app.alerts["Delete Transaction"].buttons["Delete"]
@@ -427,5 +429,10 @@ final class HomeUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.labelled(exactly: "Transaction deleted").waitForExistence(timeout: 5), "the deleted toast")
         XCTAssertTrue(nowRow.waitForNonExistence(timeout: 5))
+
+        app.buttons["Clear search"].tapSettled()
+        XCTAssertFalse((search.value as? String ?? "").contains(suffix), "the search cleared")
+        app.goToHomeRoot()
+        XCTAssertEqual(app.buttons["home.monthPill"].label, monthName("LLLL yyyy"))
     }
 }

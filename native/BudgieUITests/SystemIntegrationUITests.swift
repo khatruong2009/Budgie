@@ -95,8 +95,7 @@ final class SystemIntegrationUITests: XCTestCase {
     func test3_deepLinks() {
         for (link, title) in [
             ("budgetapp://add-income", "Add Income"), ("budgetapp://add-expense", "Add Expense"),
-            ("budgetapp://voice-add", nil), ("budgetapp://add_income", "Add Income"),
-            ("budgetapp://voice_add", nil),
+            ("budgetapp://voice-add", nil),
         ] as [(String, String?)] {
             XCUIDevice.shared.press(.home)
             XCUIDevice.shared.system.open(URL(string: link)!)

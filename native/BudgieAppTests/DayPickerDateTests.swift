@@ -30,8 +30,6 @@ final class DayPickerDateTests: XCTestCase {
     /// Chile moves its clocks at midnight: 2026-04-05 (back) and
     /// 2026-09-06 (forward; that day has no 00:00).
     func testSantiagoAcrossMidnightDSTChanges() {
-        roundTrip(zone: "America/Santiago", from: (2026, 4, 1), days: 10)
-        roundTrip(zone: "America/Santiago", from: (2026, 9, 1), days: 10)
         roundTrip(zone: "America/Santiago", from: (2025, 1, 1), days: 3 * 365)
     }
 

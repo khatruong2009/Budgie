@@ -155,7 +155,7 @@ struct SafeToSpendCard: View {
     }
 
     var body: some View {
-        let card = HomeSummary.safeToSpendCard(breakdown, formatter: formatter)
+        let card = HomeSummary.safeToSpendCard(breakdown)
         let summary = Self.summary(breakdown, formatter: formatter)
         HapticButton(action: onTap) {
             HStack(spacing: 14) {

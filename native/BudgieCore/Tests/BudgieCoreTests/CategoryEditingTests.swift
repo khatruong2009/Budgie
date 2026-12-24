@@ -24,68 +24,8 @@ private func rule(_ id: String, _ type: String?, _ category: String) -> String {
     return #"{"id":"\#(id)","merchantPattern":"p","matchType":"contains","transactionType":\#(typeJSON),"minimumAmount":null,"maximumAmount":null,"category":"\#(category)","tagIds":[],"priority":0,"isEnabled":true}"#
 }
 
-@Suite("Category editing: validation, ids, order, archive, the rename cascade")
+@Suite("Category editing: order, the rename cascade, foreign data")
 struct CategoryEditingTests {
-    @Test("errors carry Flutter's copy; empty is checked before duplicates; archived names count")
-    func validation() throws {
-        var d = try data("{}")
-        #expect(CategoryEditError.nameRequired.message == "Category name is required")
-        #expect(CategoryEditError.duplicateName.message == "A category with this name already exists")
-        #expect(CategoryEditError.lastActive.message == "At least one category must remain active")
-        #expect(CategoryEditError.duplicateName.localizedDescription == "A category with this name already exists")
-
-        #expect(d.validateCategoryName(" \u{FEFF}\t", type: .expense, excluding: nil) == .nameRequired)
-        #expect(d.validateCategoryName(" groceries ", type: .expense, excluding: nil) == .duplicateName)
-        #expect(d.validateCategoryName("groceries", type: .income, excluding: nil) == nil)
-        // A case-only rename of itself is allowed; of another row it is not.
-        #expect(d.validateCategoryName("GROCERIES", type: .expense, excluding: "expense-groceries") == nil)
-        #expect(d.validateCategoryName("gift", type: .expense, excluding: "expense-groceries") == .duplicateName)
-        // Dart lowercases U+0130 to plain "i", and compares UTF-16 (NFC and NFD differ).
-        _ = try d.addCategory(type: .expense, name: "İstanbul", iconIdentifier: "cart", colorToken: "green", newID: { "x" })
-        #expect(d.validateCategoryName("istanbul", type: .expense, excluding: nil) == .duplicateName)
-        _ = try d.addCategory(type: .expense, name: "Café", iconIdentifier: "cart", colorToken: "green", newID: { "x" })
-        #expect(d.validateCategoryName("Cafe\u{301}", type: .expense, excluding: nil) == nil)
-        // Archived definitions still block the name.
-        try d.setCategoryArchived(id: "expense-travel", true)
-        #expect(throws: CategoryEditError.duplicateName) {
-            try d.addCategory(type: .expense, name: "travel", iconIdentifier: "cart", colorToken: "green", newID: { "x" })
-        }
-        // Update: an unknown id changes nothing, before any validation.
-        let before = text(d.categoriesSection())
-        let missing = try d.updateCategory(id: "missing", name: "", iconIdentifier: "", colorToken: "", now: now)
-        #expect(missing == .unchanged)
-        #expect(throws: CategoryEditError.nameRequired) {
-            try d.updateCategory(id: "expense-general", name: "  ", iconIdentifier: "cart", colorToken: "green", now: now)
-        }
-        #expect(text(d.categoriesSection()) == before)
-    }
-
-    @Test("add: trimmed name, slug or uuid id, registered icon, colour verbatim, sortOrder counts archived rows")
-    func add() throws {
-        var d = try data("{}")
-        try d.setCategoryArchived(id: "expense-loan-payment", true)
-        let coffee = try d.addCategory(type: .expense, name: " \tCoffee ☕️\u{FEFF}", iconIdentifier: "nope", colorToken: "teal", newID: { "u" })
-        #expect(coffee.changedSections == [Section.categories])
-        #expect(text(.object(coffee.category!.raw))
-            == #"{"id":"expense-coffee","type":"expense","name":"Coffee ☕️","iconIdentifier":"square_grid_2x2","colorToken":"teal","sortOrder":13,"isArchived":false,"isBuiltIn":false}"#)
-        let clash = try d.addCategory(type: .expense, name: "Gift!", iconIdentifier: "gift", colorToken: "", newID: { "0f0e" })
-        #expect(clash.category?.id == "expense-0f0e")
-        #expect(clash.category?.colorToken == "")
-    }
-
-    @Test("archive: last active per type refused, restore unchecked, same state is a no-op")
-    func archive() throws {
-        var d = try data("{}")
-        for id in ["income-salary", "income-investment", "income-gift"] { try d.setCategoryArchived(id: id, true) }
-        #expect(throws: CategoryEditError.lastActive) { try d.setCategoryArchived(id: "income-other", true) }
-        let again = try d.setCategoryArchived(id: "income-salary", true)
-        #expect(again == .unchanged)
-        let restored = try d.setCategoryArchived(id: "income-salary", false)
-        #expect(restored.changedSections == [Section.categories])
-        let archived = try d.setCategoryArchived(id: "income-other", true)
-        #expect(archived.category?.isArchived == true)
-    }
-
     @Test("move: whole list with archived rows, clamped, renumbered; visible-row offsets hop hidden rows")
     func move() throws {
         let rows = [
@@ -161,17 +101,6 @@ struct CategoryEditingTests {
         let icon = try e.updateCategory(id: "expense-housing", name: " housing ", iconIdentifier: "car", colorToken: "blue", now: now)
         #expect(icon.changedSections == [Section.categories])
         #expect(icon.rename == nil)
-
-        // The Tags stream's entry point.
-        var f = try data(#"{"categorizationRules":[\#(rule("r1", "expense", "A")),\#(rule("r2", "income", "A")),\#(rule("r3", nil, "A"))]}"#)
-        let renamed = f.renameRuleCategory(from: "A", to: "B", restrictedTo: .income)
-        #expect(renamed > 0)
-        #expect(f.rules.map(\.category) == ["A", "B", "B"])
-        let none = f.renameRuleCategory(from: "Z", to: "B", restrictedTo: .income)
-        #expect(none == 0)
-        // Flutter's pass (parity tests only) renames every type.
-        let flutterCount = f.renameRuleCategory(from: "A", to: "C", restrictedTo: nil)
-        #expect(flutterCount == 1)
     }
 
     @Test("edits patch rows in place: unknown keys and unreadable rows survive, lexemes of untouched keys too")

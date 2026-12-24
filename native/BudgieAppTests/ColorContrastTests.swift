@@ -1,3 +1,4 @@
+import BudgieCore
 import SwiftUI
 import UIKit
 import XCTest
@@ -125,21 +126,20 @@ final class ColorContrastTests: XCTestCase {
     }
 
     /// Labels on filled accent, income and danger (the filled pill, the toasts,
-    /// the Worth editor's Add / Save), the on-accent colour in each mode.
+    /// the Worth editor's Add / Save), the on-accent colour in each mode; white
+    /// on the fixed fills (the unsaved-changes banner, the widget's buttons).
     func testOnAccentLabelsOnFills() {
         for dark in [false, true] {
             let onAccent = resolve(BudgieColor.onAccent, dark: dark)
             for (name, fill) in [("accent", BudgieColor.accent), ("income", BudgieColor.income), ("danger", BudgieColor.danger)] {
                 assertAtLeast(aa, onAccent, resolve(fill, dark: dark), "\(dark ? "dark" : "light") onAccent on \(name)")
             }
+            for (name, fill) in [("incomeFixed", PaletteHex.incomeFixed), ("expenseFixed", PaletteHex.expenseFixed)] {
+                assertAtLeast(
+                    aa, white, resolve(BudgieColor.dynamic(light: fill.light, dark: fill.dark), dark: dark),
+                    "\(dark ? "dark" : "light") white on \(name)")
+            }
         }
-    }
-
-    /// The month chip (white, 0.9 white on the primary gradient to 80%).
-    func testMonthChipLabelOnPrimary() {
-        let primary = resolve(BudgieColor.primary, dark: false)
-        assertAtLeast(aa, mix(white, over: primary, alpha: 0.9), primary, "0.9 white on primary")
-        assertAtLeast(aa, white, primary, "white on primary")
     }
 
     /// The translucent tokens (0xAARRGGBB) show in both modes: an opaque
@@ -189,22 +189,9 @@ final class ColorContrastTests: XCTestCase {
         }
     }
 
-    /// The buttons' white labels on both stops of the form and sheet gradients.
-    func testWhiteLabelsOnTheButtonGradients() {
-        let gradients: [(String, [Color])] = [
-            ("income", BudgieColor.incomeStops), ("expense", BudgieColor.expenseStops),
-        ]
-        for dark in [false, true] {
-            for (name, stops) in gradients {
-                for (index, stop) in stops.enumerated() {
-                    assertAtLeast(aa, white, resolve(stop, dark: dark), "\(dark ? "dark" : "light") white on \(name) stop \(index)")
-                }
-            }
-        }
-    }
-
     /// Every chart colour, made `legible`, reads on its own 18% tint.
     func testLegibleChartColoursReadOnTheirTint() {
+        XCTAssertEqual(BudgieColor.chartPalette.count, CategoryBreakdown.chartColorCount, "every chart slot has its own colour")
         for dark in [false, true] {
             let card = resolve(BudgieColor.card, dark: dark)
             for (index, color) in BudgieColor.chartPalette.enumerated() {

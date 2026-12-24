@@ -68,7 +68,14 @@ final class EntryWorkflowTests: XCTestCase {
         XCTAssertTrue(model.hasUnsavedChanges)
         XCTAssertEqual(model.data?.templates.count, 1)
         XCTAssertEqual(model.data?.transactions.map(\.date), [now])
-        let id = try XCTUnwrap(model.data?.templates.first?.id)
+        let template = try XCTUnwrap(model.data?.templates.first)
+        XCTAssertEqual(template.startDate, now)
+        XCTAssertEqual(template.dayOfMonth, now.day)
+        XCTAssertNil(template.dayOfWeek)
+        XCTAssertEqual(
+            template.nextOccurrence,
+            RecurringGenerator.nextOccurrence(pattern: .monthly, dayOfMonth: now.day, after: now, calendar: model.calendar))
+        let id = template.id
         await model.retrySaves()
         await model.retrySaves()
         XCTAssertFalse(model.hasUnsavedChanges)
@@ -145,34 +152,6 @@ final class EntryWorkflowTests: XCTestCase {
         XCTAssertEqual(reopened.savingsGoals.first?.isCompleted, true)
         XCTAssertEqual(reopened.data?.transactions, originalRows)
         XCTAssertEqual(reopened.data?.netWorthEntries, accounts)
-    }
-
-    func testSearchInTheSelectedMonthAcrossAllDatesAndAfterClearingDates() async throws {
-        let model = await scratch.start()
-        let calendar = model.calendar
-        let month = calendar.date(2026, 12)
-        model.selectMonth(month)
-        for offset in [0, -1, -12] {
-            await model.addTransaction(type: .expense, description: "Cafe", amount: 7.95, category: "Eating Out",
-                                       date: calendar.date(2026, 12 + offset, 23))
-        }
-        let index = LedgerIndex.build(try XCTUnwrap(model.data?.transactions), calendar: calendar)
-        var filter = TransactionFilter()
-        filter.limit(toMonth: month, calendar: calendar)
-        filter.searchText = "cafe"
-        XCTAssertEqual(TransactionFilter.summary(filter.apply(index)).netText(model.moneyFormatter), "Net -$7.95")
-        filter.clearDates()
-        XCTAssertNil(filter.from)
-        XCTAssertNil(filter.to)
-        XCTAssertEqual(filter.query, "cafe")
-        let summary = TransactionFilter.summary(filter.apply(index))
-        XCTAssertEqual(summary.count, 3)
-        XCTAssertEqual(summary.expensesText(model.moneyFormatter), "Expenses $23.85")
-        filter.limit(toMonth: calendar.date(2025, 11), calendar: calendar)
-        XCTAssertTrue(filter.apply(index).isEmpty)
-        filter.reset()
-        XCTAssertFalse(filter.isActive)
-        XCTAssertEqual(model.selectedMonth, month)
     }
 
     func testHistoryUsesLastVisibleSnapshotAndMaxIsLimited() async throws {

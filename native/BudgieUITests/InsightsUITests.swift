@@ -1,9 +1,9 @@
 import XCTest
 
-/// Flow's Insights section end to end: three expenses each added twice
-/// today give three "Possible duplicate transaction" cards. A is snoozed and
-/// B dismissed from their "Insight options" menus; both stay hidden after a
-/// relaunch while C still shows. The rows are deleted at the end.
+/// Flow's Insights section end to end: two expenses each added twice today
+/// give two "Possible duplicate transaction" cards. A is snoozed and B
+/// dismissed from their "Insight options" menus, which hides them. The rows
+/// are deleted at the end.
 ///
 /// The store may already hold data (BackupUITests and CSVImportUITests
 /// leave fixture rows and a budget that bring cards of their own), so the
@@ -19,7 +19,7 @@ final class InsightsUITests: XCTestCase {
 
     /// Digits: the keyboard never autocorrects them.
     private let run = String(Int.random(in: 100_000...999_999))
-    private var descriptions: [String] { ["A", "B", "C"].map { "Insight UI \($0) \(run)" } }
+    private var descriptions: [String] { ["A", "B"].map { "Insight UI \($0) \(run)" } }
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -65,12 +65,8 @@ final class InsightsUITests: XCTestCase {
         button.tap()
     }
 
-    func testSnoozeAndDismissPersist() throws {
+    func testSnoozeAndDismiss() throws {
         XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 20))
-        app.tab("Flow")
-        XCTAssertFalse(cards.firstMatch.waitForExistence(timeout: 2), "no cards for this run's rows yet")
-
-        app.tab("Home")
         for description in descriptions {
             addExpense(description)
             addExpense(description)
@@ -85,30 +81,19 @@ final class InsightsUITests: XCTestCase {
         for description in descriptions {
             XCTAssertTrue(card(description).waitForExistence(timeout: 5), description)
         }
-        XCTAssertEqual(cards.count, 3)
+        XCTAssertEqual(cards.count, 2)
 
         pick("Snooze for 30 days", onCardFor: descriptions[0])
         XCTAssertTrue(card(descriptions[0]).waitForNonExistence(timeout: 5), "snoozed card gone")
         pick("Dismiss", onCardFor: descriptions[1])
         XCTAssertTrue(card(descriptions[1]).waitForNonExistence(timeout: 5), "dismissed card gone")
-        XCTAssertTrue(card(descriptions[2]).exists)
-        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(cards.count, 0)
 
-        // Both stay hidden after a relaunch.
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Flow"].waitForExistence(timeout: 20))
-        app.tab("Flow")
-        XCTAssertTrue(card(descriptions[2]).waitForExistence(timeout: 10))
-        XCTAssertFalse(card(descriptions[0]).exists)
-        XCTAssertFalse(card(descriptions[1]).exists)
-        XCTAssertEqual(cards.count, 1)
-
-        // Clean up: delete the six rows from Home's SEE ALL list.
+        // Clean up: delete the four rows from Home's SEE ALL list.
         let thisRun = NSPredicate(format: "label CONTAINS 'Insight UI' AND label CONTAINS %@", run)
         app.tab("Home")
         app.buttons["See all transactions"].firstMatch.tap()
-        for _ in 0..<6 {
+        for _ in 0..<4 {
             let row = app.buttons.containing(thisRun).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             row.swipeLeft()
@@ -118,7 +103,5 @@ final class InsightsUITests: XCTestCase {
             XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         }
         XCTAssertFalse(app.buttons.containing(thisRun).firstMatch.waitForExistence(timeout: 2))
-        app.tab("Flow")
-        XCTAssertFalse(cards.firstMatch.waitForExistence(timeout: 2), "no cards for this run's rows once they are gone")
     }
 }

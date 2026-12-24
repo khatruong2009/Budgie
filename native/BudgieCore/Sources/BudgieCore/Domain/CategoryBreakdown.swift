@@ -35,8 +35,6 @@ public struct CategoryBreakdown: Sendable {
         public let amount: Double
         /// `total > 0 ? (amount / total) * 100 : 0.0` (:105-106).
         public let percentage: Double
-        /// `percentage.toStringAsFixed(0)` (row subtitle, :299).
-        public let percentageText: String
         /// Expense rows of the month in this category (:67-76).
         public let count: Int
         /// `getCategoryBudgetLimit(name)`: exact key, always > 0 when set.
@@ -48,25 +46,11 @@ public struct CategoryBreakdown: Sendable {
         /// keys), nil when the name is not one of them (archived, a case
         /// variant, deleted). Flutter shows the grid icon for nil.
         public let activeIndex: Int?
-        /// Progress bar value `largest > 0 ? amount / largest : 0.0`
-        /// (:381-383), unclamped (the bar clamps to 0...1, NaN to 0).
-        public let barFraction: Double
 
         /// Amount above a set limit: the subtitle says "over limit".
         public var isOverLimit: Bool {
             guard let budgetLimit, budgetLimit > 0 else { return false }
             return amount > budgetLimit
-        }
-
-        /// The row subtitle (:296-305): "3 transactions · 42%", then
-        /// " · over limit" or " · $100 limit" when a limit > 0 is set.
-        /// `money` must be the app's formatter (Hide balances masks the limit).
-        public func subtitle(money: MoneyFormatter) -> String {
-            var text = "\(count) transaction\(count == 1 ? "" : "s") · \(percentageText)%"
-            if let budgetLimit, budgetLimit > 0 {
-                text += amount > budgetLimit ? " · over limit" : " · \(money.format(budgetLimit, decimalDigits: 0)) limit"
-            }
-            return text
         }
     }
 
@@ -76,7 +60,6 @@ public struct CategoryBreakdown: Sendable {
         public let label: String
         public let value: Double
         public let palette: SpendPaletteSlot
-        public var isOther: Bool { palette == .remainder }
     }
 
     /// The "N more categories" row and "Other" slice (records past rank 5).
@@ -85,8 +68,6 @@ public struct CategoryBreakdown: Sendable {
         public let names: [String]
         /// `records.skip(6).fold(0.0, +)` in rank order (:145-147, :395).
         public let total: Double
-        /// `largest > 0 ? total / largest : 0.0` (:452), unclamped.
-        public let barFraction: Double
 
         public var count: Int { names.count }
         /// "1 more category" / "7 more categories" (:423-425).
@@ -134,8 +115,6 @@ public struct CategoryBreakdown: Sendable {
     /// nil when the previous month has no transactions of either type;
     /// otherwise its expense sum, possibly 0 (:81-87).
     public let previousTotal: Double?
-    /// `records.first.amount`, 0 without records (:131).
-    public let largestAmount: Double
     /// Ranks 0...5, then "Other" when there are more than six records.
     public let slices: [Slice]
     /// Records past rank 5, nil for six or fewer.
@@ -225,7 +204,6 @@ public struct CategoryBreakdown: Sendable {
             let c = dartCompare(entries[b].amount, entries[a].amount)
             return c != 0 ? c < 0 : a < b
         }
-        let largest = order.first.map { entries[$0].amount } ?? 0.0
 
         let records = order.enumerated().map { rank, index in
             let (name, amount) = entries[index]
@@ -242,10 +220,8 @@ public struct CategoryBreakdown: Sendable {
                 palette = .chart(DartString.hashCode(name) % chartColorCount)
             }
             return Record(
-                name: name, amount: amount, percentage: percentage,
-                percentageText: DartFixed.toStringAsFixed(percentage, 0), count: counts[index],
-                budgetLimit: limits[key], rank: rank, palette: palette, activeIndex: active,
-                barFraction: largest > 0 ? amount / largest : 0.0)
+                name: name, amount: amount, percentage: percentage, count: counts[index],
+                budgetLimit: limits[key], rank: rank, palette: palette, activeIndex: active)
         }
 
         var slices = records.prefix(maxVisibleCategories).map { Slice(label: $0.name, value: $0.amount, palette: $0.palette) }
@@ -254,37 +230,13 @@ public struct CategoryBreakdown: Sendable {
             let rest = records[maxVisibleCategories...]
             let tailTotal = rest.reduce(0.0) { $0 + $1.amount }
             slices.append(Slice(label: "Other", value: tailTotal, palette: .remainder))
-            tail = Tail(names: rest.map(\.name), total: tailTotal, barFraction: largest > 0 ? tailTotal / largest : 0.0)
+            tail = Tail(names: rest.map(\.name), total: tailTotal)
         }
 
         return CategoryBreakdown(
             month: month, previousMonthLabel: DartDateFormat.MMMM(previousMonth),
             records: records, total: total,
             previousTotal: previousSummary.transactionCount == 0 ? nil : previousSummary.expenses,
-            largestAmount: largest, slices: slices, tail: tail)
-    }
-}
-
-/// The Spend tab's month (category_page.dart:30, 40-58): local to the tab,
-/// never Home's month.
-public enum SpendMonth {
-    public struct Resolution: Sendable, Equatable {
-        /// The month to show and keep; nil only when nothing was selected
-        /// and there are no months (the page shows "No Expenses Yet").
-        public let month: DartDateTime?
-        /// The selection moved: clear the selected slice and collapse the tail.
-        public let resetsSelection: Bool
-    }
-
-    /// Run on every data change: a selection that is nil or no longer
-    /// among `available` (compared by year and month) becomes the newest
-    /// month with data, `available.first` (possibly a future month). With
-    /// no months the stored selection is kept as it is.
-    public static func resolve(selected: DartDateTime?, available: [DartDateTime]) -> Resolution {
-        if let selected, available.contains(where: { DartCalendar.isSameMonth($0, selected) }) {
-            return Resolution(month: selected, resetsSelection: false)
-        }
-        guard let newest = available.first else { return Resolution(month: selected, resetsSelection: false) }
-        return Resolution(month: newest, resetsSelection: true)
+            slices: slices, tail: tail)
     }
 }

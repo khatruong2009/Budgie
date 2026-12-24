@@ -40,8 +40,8 @@ struct SpendListRow: View {
     }
 }
 
-/// The ranked palette and Flutter barFraction remain unchanged in the data.
-/// The visible track and label both describe a share of the month's expenses.
+/// The ranked palette remains unchanged in the data. The visible track and
+/// label both describe a share of the month's expenses.
 enum SpendRowCopy {
     static func share(_ percentage: Double) -> String {
         "\(DartFixed.toStringAsFixed(percentage, 1))% of spending"
@@ -130,7 +130,8 @@ private struct CollapseRow: View {
     }
 }
 
-/// Move the amount onto its own line before either value truncates.
+/// The amount stays on the right and a long name wraps beside it; it moves
+/// below the name only at accessibility text sizes.
 private struct SpendRowLine: View {
     let tile: IconTile
     let title: String
@@ -145,15 +146,17 @@ private struct SpendRowLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 6))
         HStack(alignment: .top, spacing: 12) {
             if !typeSize.isAccessibilitySize { tile }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    RowOrColumn(rowSpacing: 6, columnSpacing: 3, spreads: true) {
-                        name
-                        value
+                    layout {
+                        name.frame(maxWidth: .infinity, alignment: .leading)
+                        value.layoutPriority(1)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: expands ? "chevron.down" : "chevron.right")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(BudgieColor.textSecondary)

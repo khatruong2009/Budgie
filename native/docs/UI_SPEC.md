@@ -60,7 +60,8 @@ bar. In a wide rail layout they reserve a separate column. The main action
 has a visible verb in the band, with an independent microphone on Home.
 An empty page offers the action inline once. Row titles use 16pt Gabarito
 and supporting text starts at 13pt, scaled by Dynamic Type. Transaction
-rows move amounts below the text when they need more width. Numeric
+rows keep the amount on the right and wrap long names; only accessibility
+text sizes move it below the text. Spend category rows do the same. Numeric
 labels keep their sign, currency code and digits together on one line.
 Home, Flow and Transactions show a net within half a cent of zero as
 an unsigned zero. The underlying ledger retains the original precision.
@@ -1068,8 +1069,14 @@ accepted or not, to a file).
 
 - Seeded through the UI, deleted afterwards (a per-run suffix on everything):
   an expense, an income and an older expense, a tag, a budget, a Worth
-  account and a goal. Home is audited at the top and scrolled to the bottom,
-  as are the tab roots, Settings and the long pushed pages.
+  account and a goal. The tab roots, Settings, the CSV sample and the Worth
+  account history are audited at the top and scrolled to the bottom (Goals,
+  Spend and the CSV sample fit on one screen at the default size, so they
+  scroll only at XXXL); every other page is audited at the top.
+- FOLLOW-UP: contrast is audited only at rest at the top of a page. On a page
+  scrolled to its bottom the screenshot that measures contrast is taken while
+  the page may still be settling, so the pixel check cannot clear false
+  alarms there and contrast below the fold is not audited.
 - The regression runs one pass (`testEveryScreen`, seeded once): light at
   the default size with every audit type but `.textClipped`, on every
   screen. Accessibility-XXXL Dynamic Type (launch argument
@@ -1080,7 +1087,7 @@ accepted or not, to a file).
   sweep after a design-system change:
   `TEST_RUNNER_BUDGIE_AUDIT_PASSES=light,xxxl,dark`. The theme is chosen
   through Settings and put back. Navigation failures fail the audit at
-  every requested size. Separate light passes cover both
+  every requested size. A separate light test covers both
   onboarding pages, the lock screen (debug hook `BUDGIE_UITEST_APP_LOCK`,
   authentication refused), the voice disclosure and the permission error
   (`BUDGIE_VOICE_MIC_DENIED`). No recording reaches OpenAI.
@@ -1097,11 +1104,11 @@ accepted or not, to a file).
   diagnostics, Licences), the transaction forms (add expense, add income,
   edit, the edit form scrolled to its end, the date picker, the recurring
   form), the budget picker and limit sheet, the safe-to-spend sheet, the quick-expense sheet, the Home month
-  panel, Home SEE ALL, Flow SEE ALL with its filters, category and month
-  sheets, the Flow range sheet and month detail, the Spend month sheet and
+  panel, Home SEE ALL, Flow SEE ALL filtered, its filters and category
+  sheet, the Flow range sheet and month detail, the Spend month sheet and
   drill-in, the Worth account editor (and its month grid) and account
   history, the goal form, allocation dialog, actions sheet and delete
-  dialog, the currency and number format sheets, the category editor, tag
+  dialog, the currency sheet, the category editor, tag
   dialog and rule editor, the onboarding pages, the lock screen and the
   voice sheet.
 - Separate assertions check the filter heading, choices, tag selection,
@@ -1215,10 +1222,10 @@ findings that are not fixed, only accepted for now.
 
 | # | Audit type | Matches | Screens | Reason |
 |---|---|---|---|---|
-| 1 | all | `inTabBar` | - | The system tab bar (UIKit; Liquid Glass on iOS 26). |
-| 2 | contrast, dynamicType, textClipped | `nearTabBar` | - | Content scrolled under the floating tab bar: the audit reads it through the bar's scroll-edge blur. |
-| 3 | contrast, dynamicType, textClipped | `scrollEdge` | - | A page scrolled to its bottom: the rows at its top edge fade out under the status bar and the navigation bar (some are partly off screen, y < 0), and those at the bottom sit under the tab bar's blur. The same elements are audited, at rest, in the page's top audit. |
-| 4 | contrast | `labelPattern(".*")` | pages scrolled to the bottom | FOLLOW-UP: on a page scrolled to its bottom the screenshot that measures contrast is taken while the page may still be settling, so the pixel check cannot clear these (the page's top audit is checked at rest). |
+| 1 | dynamicType | `labelPattern("^[0-9]{1,2}$")` | ["Date picker"] | Day numbers of the system UIDatePicker. |
+| 2 | all | `inTabBar` | - | The system tab bar (UIKit; Liquid Glass on iOS 26). |
+| 3 | contrast, dynamicType, textClipped | `nearTabBar` | - | Content scrolled under the floating tab bar: the audit reads it through the bar's scroll-edge blur. |
+| 4 | dynamicType, textClipped | `scrollEdge` | - | A page scrolled to its bottom: the rows at its top edge fade out under the status bar and the navigation bar (some are partly off screen, y < 0), and those at the bottom sit under the tab bar's blur. The same elements are audited, at rest, in the page's top audit. |
 | 5 | contrast | `noElement` | - | FOLLOW-UP. Identify the affected elements in reports without a label or frame. |
 | 6 | contrast | `disabled` | - | A disabled control (opacity 0.38): WCAG 1.4.3 exempts inactive components. |
 | 7 | contrast | `pixelsAtLeast(4.5)` | - | The audit reports a failure, but the rendered pixels of the element measure at least 4.5:1 at rest (it sampled a glow, a border, a tinted tile or the anti-aliased edge of a thin 10-12pt glyph). |
@@ -1227,9 +1234,8 @@ findings that are not fixed, only accepted for now.
 | 10 | textClipped | `labelPattern(".*")` | every sheet and dialog | FOLLOW-UP (give the sheets a scrollable large detent and re-audit): text in a bottom sheet or dialog: the audit scales text without growing the presentation, which is sized from its measured content (and scrolls); even a plain SwiftUI .sheet with a .medium detent is reported. Checked at accessibility-XXXL in the screenshots. |
 | 11 | hitRegion | `identifier("onboarding.dots")` | - | The tour's page indicator (8pt dots): one adjustable element (swipe up or down), not a tap target; the pages change by swiping and by Continue (48pt). |
 | 12 | textClipped | `noElement` | ["Worth", "Settings"] | FOLLOW-UP (find the element): the audit names no element; the XXXL screenshots of Worth and Settings show every label complete. |
-| 13 | dynamicType | `labelPattern("^[0-9]{1,2}$")` | ["Date picker"] | Day numbers of the system UIDatePicker. |
-| 14 | all | `inKeyboard` | - | The system software keyboard. |
-| 15 | dynamicType | `inNavigationBar` | - | Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap. |
+| 13 | all | `inKeyboard` | - | The system software keyboard. |
+| 14 | dynamicType | `inNavigationBar` | - | Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap. |
 
 A contrast report meets `pixelsAtLeast(4.5)` (row 7) when the screenshot, taken after the screen has come to rest, shows
 the element at 4.5:1 or better (the commonest colour in its frame against the

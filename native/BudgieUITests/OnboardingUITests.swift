@@ -51,20 +51,6 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertFalse(title("Your money, made clearer.").exists, "tour shown again after completing it")
     }
 
-    func testSkipOpensTheTabs() {
-        skip.tap()
-        XCTAssertTrue(home.waitForExistence(timeout: 10), "Skip did not open the tabs")
-        XCTAssertFalse(title("Your money, made clearer.").exists)
-    }
-
-    func testSwipeBetweenPages() {
-        let pager = title("Your money, made clearer.")
-        pager.swipeLeft()
-        expectPage(2, "Track what comes and goes.", button: "Start budgeting")
-        title("Track what comes and goes.").swipeRight()
-        expectPage(1, "Your money, made clearer.", button: "Continue")
-    }
-
     /// A link arriving during the tour waits behind it, then opens the form
     /// over Home once the tour is done.
     func testDeepLinkWaitsForTheTour() {

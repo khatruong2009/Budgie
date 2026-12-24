@@ -436,12 +436,19 @@ struct TransactionFormView: View {
 
     private func typeChanged() {
         let old = category
-        let fallback = ownCategory.flatMap { $0.type == type ? $0.name : nil } ?? categoryRows.first?.name ?? ""
+        let fallback = Self.fallbackCategory(own: ownCategory, type: type, names: categoryRows.map(\.name))
         let available = hasCategory(old)
         choices.changeType(to: type, fallback: fallback, keepCategory: available)
         applySuggestion()
         unavailableCategory = available ? nil : old
         if let resetNotice { AccessibilityNotification.Announcement(resetNotice).post() }
+    }
+
+    /// The category a type switch falls back to: the record's or draft's own
+    /// while the new type has it, else the type's first.
+    nonisolated static func fallbackCategory(own: (type: TransactionType, name: String)?, type: TransactionType, names: [String]) -> String {
+        if let own, own.type == type || names.contains(where: { DartString.equal($0, own.name) }) { return own.name }
+        return names.first ?? ""
     }
 
     private func applySuggestion() {
@@ -692,14 +699,15 @@ struct CategoryMenuRow: View {
 
 /// Keep source values separate from the current match. A disappearing
 /// match restores the original choices. A manual edit protects just its
-/// field, including an explicitly emptied set of tags.
+/// field, including an explicitly emptied set of tags. An applied rule is
+/// a manual edit of both fields, so it outlives its match.
 struct EntryRuleSelection {
     private var type: TransactionType
     private var baseline: String
     private var manual: [TransactionType: String] = [:]
     private var chosenTags: [String]?
-    private var useSuggestedCategory = false
-    private var useSuggestedTags = false
+    /// What Undo restores while the applied rule is the one shown.
+    private var beforeApply: (ruleID: String, category: String, tags: [String])?
     private(set) var rule: CategorizationRuleRecord?
 
     init(type: TransactionType = .expense, category: String = "", tags: [String] = [], protect: Bool = false, protectCategory: Bool = false) {
@@ -709,37 +717,35 @@ struct EntryRuleSelection {
         if protect { chosenTags = tags }
     }
 
-    var category: String {
-        if let rule, useSuggestedCategory || manual[type] == nil { return rule.category }
-        return manual[type] ?? baseline
-    }
+    var category: String { manual[type] ?? rule?.category ?? baseline }
 
-    var tags: [String] {
-        if let rule, useSuggestedTags || chosenTags == nil { return TransactionFormView.distinctTagIds(rule.tagIds) }
-        return chosenTags ?? []
+    var tags: [String] { chosenTags ?? suggestedTags ?? [] }
+
+    private var suggestedTags: [String]? { rule.map { TransactionFormView.distinctTagIds($0.tagIds) } }
+
+    /// The choices without the rule's.
+    private var undone: (category: String, tags: [String]) {
+        if let beforeApply { return (beforeApply.category, beforeApply.tags) }
+        return (manual[type] ?? baseline, chosenTags ?? [])
     }
 
     var canApply: Bool {
-        guard let rule else { return false }
-        return !DartString.equal(category, rule.category)
-            || !tags.elementsEqual(TransactionFormView.distinctTagIds(rule.tagIds), by: DartString.equal)
+        guard let rule, let suggestedTags else { return false }
+        return !DartString.equal(category, rule.category) || !tags.elementsEqual(suggestedTags, by: DartString.equal)
     }
 
     var canUndo: Bool {
-        !DartString.equal(category, manual[type] ?? baseline) || !tags.elementsEqual(chosenTags ?? [], by: DartString.equal)
+        !DartString.equal(category, undone.category) || !tags.elementsEqual(undone.tags, by: DartString.equal)
     }
 
     mutating func suggest(_ match: CategorizationRuleRecord?) {
-        let previous = rule
         rule = match
-        if let previous, let match, DartString.equal(previous.id, match.id) { return }
-        useSuggestedCategory = false
-        useSuggestedTags = false
+        if let match, let beforeApply, !DartString.equal(beforeApply.ruleID, match.id) { self.beforeApply = nil }
     }
 
     mutating func pick(_ name: String) {
         manual[type] = name
-        useSuggestedCategory = false
+        beforeApply?.category = name
     }
 
     mutating func toggle(_ id: String) {
@@ -750,31 +756,33 @@ struct EntryRuleSelection {
             selection.append(id)
         }
         chosenTags = selection
-        useSuggestedTags = false
+        beforeApply?.tags = selection
     }
 
     mutating func apply() {
-        useSuggestedCategory = true
-        useSuggestedTags = true
+        guard let rule else { return }
+        let previous = undone
+        beforeApply = (rule.id, previous.category, previous.tags)
+        manual[type] = rule.category
+        chosenTags = suggestedTags
     }
 
     mutating func undo() {
-        manual[type] = manual[type] ?? baseline
-        chosenTags = chosenTags ?? []
-        useSuggestedCategory = false
-        useSuggestedTags = false
+        let previous = undone
+        manual[type] = previous.category
+        chosenTags = previous.tags
+        beforeApply = nil
     }
 
     mutating func changeType(to newType: TransactionType, fallback: String, keepCategory: Bool) {
         // Only the displayed category was checked against the new type.
-        // A rule may currently cover a correction valid in the old type only.
-        let visible = category
-        let manualIsVisible = manual[type] != nil && !useSuggestedCategory
-        let accepted = useSuggestedCategory
-        suggest(nil)
+        // An unapplied suggestion ends with its type.
+        let chosen = manual[type]
+        rule = nil
+        beforeApply = nil
         type = newType
-        baseline = keepCategory && accepted ? visible : fallback
-        if keepCategory, manualIsVisible, manual[type] == nil { manual[type] = visible }
+        baseline = fallback
+        if keepCategory, let chosen, manual[type] == nil { manual[type] = chosen }
     }
 }
 

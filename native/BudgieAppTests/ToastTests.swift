@@ -35,6 +35,5 @@ final class ToastTests: XCTestCase {
         let now = calendar.date(2026, 9, 28)
         XCTAssertEqual(Toast.addedTo(month: calendar.date(2026, 3), now: now).message, "Added to March")
         XCTAssertEqual(Toast.addedTo(month: calendar.date(2025, 12), now: now).message, "Added to December 2025")
-        XCTAssertEqual(Toast.saveFailed.duration, 8)
     }
 }

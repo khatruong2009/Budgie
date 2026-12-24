@@ -12,7 +12,6 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        unsetenv("BUDGIE_SKIP_ONBOARDING")
         scratch.remove()
     }
 
@@ -44,33 +43,6 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertFalse(relaunched.showsOnboarding)
         XCTAssertTrue(relaunched.canOpenRoutes)
     }
-
-    /// Flutter's `getBool` throws on another type and its gate shows the
-    /// tour; so does a stored false.
-    func testWrongTypeOrFalseShowsTheTour() async {
-        for value: PreferenceValue in [.string("true"), .int(1), .bool(false)] {
-            scratch.preferences.set(value, forKey: PreferenceKey.onboardingCompleted)
-            let model = scratch.makeModel()
-            await model.start()
-            XCTAssertTrue(model.showsOnboarding, "\(value)")
-            scratch.preferences.set(nil, forKey: PreferenceKey.onboardingCompleted)
-        }
-    }
-
-    /// The UI-test hook: "1" writes the flag before it is read, "0" removes it.
-    func testSkipHook() async {
-        setenv("BUDGIE_SKIP_ONBOARDING", "1", 1)
-        let skipped = scratch.makeModel()
-        await skipped.start()
-        XCTAssertFalse(skipped.showsOnboarding)
-        XCTAssertEqual(scratch.preferences.value(forKey: PreferenceKey.onboardingCompleted), .bool(true))
-
-        setenv("BUDGIE_SKIP_ONBOARDING", "0", 1)
-        let reset = scratch.makeModel()
-        await reset.start()
-        XCTAssertTrue(reset.showsOnboarding)
-        XCTAssertNil(scratch.preferences.value(forKey: PreferenceKey.onboardingCompleted))
-    }
 }
 
 @MainActor
@@ -86,24 +58,6 @@ final class RecurringModelTests: XCTestCase {
     }
 
     private var calendar: DartCalendar { DartCalendar(timeZone: .autoupdatingCurrent) }
-
-    func testToastCopy() {
-        XCTAssertEqual(Toast.dueGenerated.message, "Due transactions generated and next occurrences updated")
-        XCTAssertEqual(Toast.dueGenerated.style, .success)
-        XCTAssertEqual(Toast.recurringDeleted.message, "Recurring transaction deleted")
-        XCTAssertEqual(Toast.recurringDeleted.style, .success)
-        XCTAssertNotEqual(Toast.dueGenerated.id, Toast.dueGenerated.id)
-        XCTAssertEqual(AppModel.DueGeneration(generated: 0, saved: true).toast.message, Toast.dueGenerated.message)
-        XCTAssertEqual(AppModel.DueGeneration(generated: 3, saved: false).toast.message, Toast.saveFailed.message)
-    }
-
-    /// Before the store is loaded there is nothing to generate or read.
-    func testBeforeLoad() async {
-        let model = AppModel()
-        let result = await model.generateDueNow()
-        XCTAssertEqual(result, AppModel.DueGeneration(generated: 0, saved: true))
-        XCTAssertNil(model.lastGeneratedDate(forTemplate: "t"))
-    }
 
     /// A weekly template the launch skipped while paused, two weeks behind
     /// (its cursor is its start, today's time of day 14 days ago).
@@ -187,53 +141,5 @@ final class RecurringModelTests: XCTestCase {
         XCTAssertFalse(model.hasUnsavedChanges)
         let disk = try await scratch.stored()
         XCTAssertEqual(disk.sections[Section.transactions]?.arrayValue?.count, 1, "the retried row is on disk")
-    }
-
-    /// A scratch model never writes the installed app's widget values.
-    func testScratchModelLeavesTheWidgetValuesAlone() async throws {
-        // The host app's own model writes the real values as it starts;
-        // wait for it, so only the scratch model could touch them below.
-        for _ in 0..<100 where AppDelegate.model.phase != .ready {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let group = try XCTUnwrap(UserDefaults(suiteName: "group.com.khatruong.budgetbuddy"))
-        let keys = ["cashFlow", "cashFlowMonth", "budgieHideBalances"]
-        let original = keys.map { group.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, original) { group.set(value, forKey: key) } }
-        group.set(-12_345.5, forKey: "cashFlow")
-        group.set("sentinel", forKey: "cashFlowMonth")
-        group.set("sentinel", forKey: "budgieHideBalances")
-
-        let model = scratch.makeModel()
-        await model.start()
-        let added = await model.addTransaction(
-            type: .income, description: "Pay", amount: 100, category: "Salary", date: model.now)
-        XCTAssertTrue(added)
-        XCTAssertEqual(group.double(forKey: "cashFlow"), -12_345.5)
-        XCTAssertEqual(group.string(forKey: "cashFlowMonth"), "sentinel")
-        XCTAssertEqual(group.string(forKey: "budgieHideBalances"), "sentinel")
-    }
-
-    /// The form's add path: a template whose start is the moment the form
-    /// opened logs today's occurrence right away (Flutter runs the
-    /// generator after the add).
-    func testAddFromNowLogsTodayAndKeepsTheTimeOfDay() async throws {
-        let model = scratch.makeModel()
-        await model.start()
-        let opened = model.now
-        let start = RecurringForm.resolvedStart(picked: nil, stored: nil, openedAt: opened, calendar: model.calendar)
-        let added = await model.addTemplate(RecurringForm.edit(
-            type: .income, description: "Pay", amount: 800, category: "Salary", pattern: .monthly, start: start,
-            dayOfMonth: opened.day))
-        XCTAssertTrue(added)
-        let template = try XCTUnwrap(model.data?.templates.first)
-        XCTAssertEqual(template.startDate, opened, "time of day and microseconds kept")
-        XCTAssertEqual(template.dayOfMonth, opened.day)
-        XCTAssertNil(template.dayOfWeek)
-        XCTAssertEqual(model.data?.transactions.map(\.date), [opened])
-        XCTAssertEqual(
-            template.nextOccurrence,
-            RecurringGenerator.nextOccurrence(pattern: .monthly, dayOfMonth: opened.day, after: opened, calendar: model.calendar))
-        XCTAssertEqual(model.lastGeneratedDate(forTemplate: template.id), opened)
     }
 }

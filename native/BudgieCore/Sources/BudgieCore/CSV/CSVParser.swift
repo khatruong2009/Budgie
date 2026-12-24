@@ -30,10 +30,6 @@
 /// Works on UTF-16 code units like Dart: Swift's `Character` would treat
 /// `\r\n` as one grapheme.
 public enum CSVParser {
-    public static func parse(_ text: String) -> [[String]] {
-        parse(units: Array(text.utf16)).map { $0.map { String(decoding: $0, as: UTF16.self) } }
-    }
-
     static func parse(units u: [UInt16]) -> [[[UInt16]]] {
         let comma: UInt16 = 0x2C, quote: UInt16 = 0x22, cr: UInt16 = 0x0D, lf: UInt16 = 0x0A
 

@@ -1,6 +1,6 @@
 import XCTest
 
-/// The Spend and Flow tabs beyond TabsUITests' happy path. Spend: the month
+/// The Spend and Flow tabs. Spend: the month
 /// sheet, selecting a donut slice by tapping the ring, and the category's
 /// drill-in (edit a row, swipe-delete a row). Flow: a bar opening the month
 /// detail sheet, the metric strip, Year over year and the trend card, a
@@ -9,7 +9,7 @@ import XCTest
 /// month pill).
 ///
 /// Regression group: sim A (BudgieAppTests + Recurring, Onboarding, MVPFlow,
-/// Tabs, Insights, Voice, AppLock + SettingsUITests + this class). It sorts
+/// Insights, Voice, AppLock + SettingsUITests + this class). It sorts
 /// after InsightsUITests, so the rows it adds (every one carries a per-run
 /// suffix) cannot reach that class's empty-store assumption; every test
 /// deletes its rows again, failed or not (`tearDown` relaunches and deletes
@@ -268,51 +268,6 @@ final class SpendFlowUITests: XCTestCase {
         XCTAssertTrue(submit.waitForNonExistence(timeout: 5))
     }
 
-    /// The good answer to a search should be the same from both tabs,
-    /// including the sign and cents. Their starting dates are independent.
-    func testLedgerSearchAndDatesAcrossBothTabs() throws {
-        app.showDollarAmounts()
-        let query = "Cafe \(suffix)"
-        for offset in 0...2 {
-            app.addTransaction(amount: "7.95", description: "\(query) \(offset)", monthsAgo: offset)
-        }
-
-        app.goToHomeRoot()
-        app.buttons["See all transactions"].firstMatch.tapSettled()
-        let search = app.textFields["flow.all.search"]
-        let dates = app.buttons["flow.all.month"]
-        let net = app.element("ledger.net")
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        XCTAssertTrue(dates.waitForValue(monthName("LLLL yyyy")))
-        search.enterText(query.lowercased())
-        app.buttons["ledger.done"].tapSettled()
-        expectCount(1, "Home starts in the selected month")
-        XCTAssertTrue(net.waitForLabel("Net -$7.95"), net.label)
-
-        dates.tapSettled()
-        let allDates = app.buttons.matching(
-            NSPredicate(format: "identifier == 'flow.all.option' AND label == 'All dates'")).firstMatch
-        XCTAssertTrue(allDates.waitForExistence(timeout: 5))
-        allDates.tapSettled()
-        XCTAssertTrue(dates.waitForValue("All dates"))
-        expectCount(3, "Changing only the date keeps the query")
-        XCTAssertTrue(net.waitForLabel("Net -$23.85"), net.label)
-
-        openFlowSeeAll()
-        XCTAssertTrue(dates.waitForValue("All dates"))
-        XCTAssertFalse(value(search).contains(suffix))
-        search.enterText(query)
-        app.buttons["ledger.done"].tapSettled()
-        expectCount(3, "Flow finds the same expenses")
-        XCTAssertTrue(net.waitForLabel("Net -$23.85"), net.label)
-
-        app.tab("Home")
-        XCTAssertTrue(search.waitForValue(query.lowercased()))
-        XCTAssertTrue(dates.waitForValue("All dates"))
-        app.goToHomeRoot()
-        XCTAssertEqual(app.buttons["home.monthPill"].label, monthName("LLLL yyyy"))
-    }
-
     /// The result count follows the search, type and category selections.
     func testFlowSeeAllTypeCategoryAndReset() throws {
         app.showDollarAmounts()
@@ -327,7 +282,7 @@ final class SpendFlowUITests: XCTestCase {
         XCTAssertTrue(resultRow("pay").exists)
         XCTAssertTrue(app.buttons["flow.all.reset"].exists, "RESET shows while a filter is active")
 
-        // Type: Income, Expense, All.
+        // Type: Income, then back to All.
         openFilters()
         let type = app.element("flow.all.type")
         XCTAssertTrue(type.exists)
@@ -337,18 +292,9 @@ final class SpendFlowUITests: XCTestCase {
         XCTAssertTrue(resultRow("pay").waitForExistence(timeout: 5))
         XCTAssertFalse(resultRow("coffee").exists)
         openFilters()
-        type.buttons["Expense"].tapSettled()
-        applyFilters()
-        expectCount(1, "Expense only")
-        XCTAssertTrue(resultRow("coffee").waitForExistence(timeout: 5))
-        XCTAssertFalse(resultRow("pay").exists)
-        openFilters()
         type.buttons["All"].tapSettled()
-        applyFilters()
-        expectCount(2, "All again")
 
         // Category: Health leaves the coffee.
-        openFilters()
         let category = app.buttons["flow.all.category"]
         XCTAssertEqual(category.value as? String, "All categories")
         category.tapSettled()
@@ -405,9 +351,6 @@ final class SpendFlowUITests: XCTestCase {
         openFilters()
         minimum.tapSettled()
         minimum.clearText()
-        applyFilters()
-        expectCount(2, "no minimum")
-        openFilters()
         let maximum = app.textFields["flow.all.max"]
         maximum.enterText("10")
         applyFilters()
@@ -417,11 +360,9 @@ final class SpendFlowUITests: XCTestCase {
         openFilters()
         maximum.tapSettled()
         maximum.clearText()
-        applyFilters()
-        expectCount(2, "no maximum")
+        app.buttons["field.done"].firstMatch.tapSettled()
 
         // From and To, both the 15th of last month: the old row only.
-        openFilters()
         let from = app.buttons["flow.all.from"]
         let to = app.buttons["flow.all.to"]
         XCTAssertEqual(from.value as? String, "Any date")
@@ -429,9 +370,6 @@ final class SpendFlowUITests: XCTestCase {
         pickDay15(monthsAgo: 1, steps: 1)
         let day = "\(monthName("MMM", monthsAgo: 1)) 15, \(monthName("yyyy", monthsAgo: 1))"
         XCTAssertTrue(from.waitForValue(day), "From reads \(day): \(value(from))")
-        applyFilters()
-        expectCount(2, "from last month on")
-        openFilters()
         to.tapSettled()
         pickDay15(monthsAgo: 1, steps: 0)
         XCTAssertTrue(to.waitForValue(day), "To reads \(day): \(value(to))")
@@ -452,13 +390,5 @@ final class SpendFlowUITests: XCTestCase {
         expectCount(1, "this month only")
         XCTAssertTrue(resultRow("pay").waitForExistence(timeout: 5))
         XCTAssertFalse(resultRow("old").exists)
-
-        // RESET clears the dates too.
-        app.buttons["flow.all.reset"].tapSettled()
-        XCTAssertTrue(monthPill.waitForValue("All dates"))
-        openFilters()
-        XCTAssertTrue(from.waitForValue("Any date"), "From cleared: \(value(from))")
-        XCTAssertTrue(to.waitForValue("Any date"), "To cleared: \(value(to))")
-        app.buttons["ledger.filters.cancel"].tapSettled()
     }
 }

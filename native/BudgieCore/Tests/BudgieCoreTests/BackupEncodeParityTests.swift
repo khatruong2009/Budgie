@@ -53,27 +53,6 @@ struct BackupEncodeParityTests {
         }
     }
 
-    @Test("the real Settings page's export: file name, bytes (Fixtures export_flow.json)", arguments: backupZones)
-    func exportFlow(_ zone: String) async throws {
-        let timeZone = TimeZone(identifier: zone)!
-        let flow = try backupFixture(zone, "export_flow.json")
-        #expect(flow["subject"].string == "Budgie Backup")
-        #expect(flow["snackbar"].string == "Backup exported")
-        #expect(flow["fileCount"].int == 1)
-        let now = try DartDateTime.parse(flow["now"].string!, timeZone: timeZone)
-        #expect(BackupEnvelope.fileName(now: now) == flow["fileName"].string)
-        let scenario = try Scenario(Fixtures.url("store/typical"))
-        let snapshot = try await FinancialStore(
-            fileSystem: scenario.fileSystem, preferences: scenario.preferences, protectedData: AlwaysAvailable(), clock: { now }
-        ).read()
-        let data = FinancialData.load(
-            snapshot, preferences: scenario.preferences, calendar: DartCalendar(timeZone: timeZone), now: { now },
-            newID: { UUID().uuidString.lowercased() }, matchesPaddedCategoryNames: false
-        ).data
-        let bytes = try BackupEnvelope.encode(data: data, themeMode: flow["themeMode"].string, appVersion: "3.4.0", now: now)
-        #expect(bytes == fixtureBytes(flow["bytes"]))
-    }
-
     @Test("unreadable rows are left out, and a non-finite amount fails like Dart's encoder")
     func unreadableAndNonFinite() throws {
         let calendar = DartCalendar(timeZone: Scenario.zone)

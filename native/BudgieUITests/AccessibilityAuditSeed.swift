@@ -34,7 +34,7 @@ extension AccessibilityAuditUITests {
             let field = app.textFields["budgets.limit.field"]
             if expect(field, "the limit sheet") {
                 field.enterText("75")
-                field.typeText("\n")
+                app.buttons["budgets.limit.save"].tapSettled()
                 _ = field.waitForNonExistence(timeout: 10)
             }
         }

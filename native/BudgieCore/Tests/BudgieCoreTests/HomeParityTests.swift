@@ -135,10 +135,6 @@ struct HomeParityTests {
         let rules = try JSONParser.parse(f["rules"].string!).arrayValue!.map {
             CategorizationRuleRecord.parse($0, newID: { "generated" })!
         }
-        let stable = rules.enumerated().sorted {
-            $0.element.priority != $1.element.priority ? $0.element.priority > $1.element.priority : $0.offset < $1.offset
-        }
-        #expect(stable.map(\.element.id) == f["sortedIds"].array.map { $0.string! })
 
         let queries = f["queries"].array
         #expect(queries.count == 2 * 23 * 10)

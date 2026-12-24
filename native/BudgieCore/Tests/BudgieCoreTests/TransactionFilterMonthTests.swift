@@ -89,7 +89,7 @@ struct TransactionFilterMonthTests {
         #expect(reset.from == nil && reset.to == nil)
     }
 
-    @Test("limiting keeps the other filters and replaces earlier dates")
+    @Test("limiting keeps the other filters and replaces earlier dates; clearing the dates keeps them too")
     func keepsOtherFilters() {
         let calendar = DartCalendar(timeZone: TimeZone(identifier: "UTC")!)
         var filter = TransactionFilter()
@@ -101,5 +101,8 @@ struct TransactionFilterMonthTests {
         #expect(filter.kind == .income && filter.minAmount == 10)
         #expect(Self.day(filter.from) == [2026, 8, 1])
         #expect(Self.day(filter.to) == [2026, 8, 31])
+        filter.clearDates()
+        #expect(filter.from == nil && filter.to == nil)
+        #expect(filter.kind == .income && filter.minAmount == 10)
     }
 }

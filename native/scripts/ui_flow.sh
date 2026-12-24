@@ -21,7 +21,7 @@ cd "$NATIVE" && xcodegen generate >/dev/null
 # archive / restore and rename cascade; it deletes its expense and archives
 # its category), the Insights flow, the MVP flow, the onboarding tour and
 # the recurring flow run here. The Insights flow counts only its own cards
-# and deletes the six rows it adds (its snooze and dismissal stay in
+# and deletes the four rows it adds (its snooze and dismissal stay in
 # preferences only). The tour tests write no financial data; the
 # recurring flow deletes its templates and generated rows, leaving an empty
 # recurringTransactions section it wrote itself. So the store pulled below

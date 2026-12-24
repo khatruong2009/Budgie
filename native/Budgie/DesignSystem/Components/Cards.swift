@@ -183,7 +183,8 @@ struct CategoryTitle: View {
 }
 
 /// One transaction treatment for previews, searches and category details.
-/// The exact amount moves below the text for long names or larger fonts.
+/// The amount stays on the right and long names wrap beside it; it moves
+/// below the text only at accessibility text sizes.
 struct TransactionRowLayout<Tile: View>: View {
     var titleLines: Int? = 2
     let title: String
@@ -195,9 +196,12 @@ struct TransactionRowLayout<Tile: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 8))
         HStack(spacing: 10) {
             if !textSize.isAccessibilitySize { tile }
-            RowOrColumn(rowSpacing: 8, columnSpacing: 5, spreads: true) {
+            layout {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title.isEmpty ? "Transaction" : title)
@@ -208,10 +212,11 @@ struct TransactionRowLayout<Tile: View>: View {
                     }
                     Text(subtitle).textStyle(.rowSubtitle).foregroundStyle(BudgieColor.textSecondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(amount).textStyle(.sheetRowValue).foregroundStyle(amountColor)
                     .moneyLine()
+                    .layoutPriority(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 .foregroundStyle(BudgieColor.textTertiary).accessibilityHidden(true)
         }

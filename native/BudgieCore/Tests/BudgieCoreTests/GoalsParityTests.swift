@@ -3,10 +3,6 @@ import Testing
 
 @testable import BudgieCore
 
-private func fixture(_ name: String) throws -> J {
-    try Fixtures.json("goals/\(name)")
-}
-
 private func memoryLine(_ g: SavingsGoalRecord) -> String {
     [g.id, g.name, hex(g.targetAmount), hex(g.currentAmount), g.targetDate.toIso8601String(), g.createdAt.toIso8601String(),
      g.completedAt?.toIso8601String() ?? "null"].joined(separator: "|")
@@ -83,7 +79,7 @@ struct GoalsParityTests {
                     swiftWrote = data.deleteSavingsGoal(id: step["id"].string!)
                 case "allocate":
                     let id = step["id"].string!, amount = bits(step["amount"])!
-                    #expect(data.savingsGoal(id: id)?.willComplete(allocating: amount) == step["willComplete"].bool, "\(at) willComplete")
+                    #expect(data.savingsGoals.first { DartString.equal($0.id, id) }?.willComplete(allocating: amount) == step["willComplete"].bool, "\(at) willComplete")
                     swiftWrote = data.allocateToSavingsGoal(id: id, amount: amount, now: now)
                 default:
                     Issue.record("unknown op in \(at)")
@@ -106,9 +102,9 @@ struct GoalsParityTests {
     }
 
     /// Per goal and pinned "now": progress, percent, overdue, status (the
-    /// page's `_statusFor`), suggested contribution and pace copy under
-    /// three formatter configurations; per goal the completion copy and the
-    /// allocation dialog's `willComplete`; the page's sort and summary.
+    /// page's `_statusFor`), suggested contribution; per goal the
+    /// allocation dialog's `willComplete`; the page's sort, and its summary
+    /// under three formatter configurations.
     @Test("derived values", arguments: dstFixtureZones)
     func derived(zone: String) throws {
         let f = try Fixtures.json("goals", zone: zone, "derived.json")
@@ -127,7 +123,6 @@ struct GoalsParityTests {
             #expect(SavingsGoalText.percent(goal) == g["percentLabel"].string, "\(at) percent label")
             #expect(hex(goal.remainingAmount) == g["remaining"].string, "\(at) remaining")
             #expect(goal.isCompleted == g["isCompleted"].bool, "\(at) completed")
-            #expect(SavingsGoalText.fullyFunded(goal) == g["fullyFunded"].string, "\(at) fully funded")
             for pair in g["willComplete"].array {
                 #expect(goal.willComplete(allocating: bits(pair[0])!) == pair[1].bool, "\(at) willComplete \(pair[0].string!)")
             }
@@ -137,8 +132,6 @@ struct GoalsParityTests {
                 #expect(goal.isOverdue(now: now, calendar: calendar) == n["isOverdue"].bool, "\(atNow) overdue")
                 #expect(goal.status(now: now, calendar: calendar).rawValue == n["status"].string, "\(atNow) status")
                 #expect(hex(goal.suggestedMonthlyContribution(now: now)) == n["suggested"].string, "\(atNow) suggested")
-                #expect(formatters.map { SavingsGoalText.pace(goal, now: now, calendar: calendar, formatter: $0) }
-                    == n["paces"].array.map { $0.string! }, "\(atNow) pace")
             }
         }
 

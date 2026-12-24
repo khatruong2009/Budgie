@@ -202,23 +202,6 @@ extension RestorePlan {
         if let hide = hideBalances { writes.append((PreferenceKey.hideBalances, .bool(hide))) }
         return writes
     }
-
-    /// Store sections whose content comes from the file (`appSettings` when
-    /// it provides any setting). The restore still writes all ten sections
-    /// in one commit; the others are rewritten unchanged.
-    public var replacedSections: [String] {
-        var sections: [String] = []
-        if transactions != nil { sections.append(Section.transactions) }
-        if netWorthEntries != nil { sections.append(Section.netWorthEntries) }
-        if budgetLimits != nil { sections.append(Section.categoryBudgetLimits) }
-        if savingsGoals != nil { sections.append(Section.savingsGoals) }
-        if templates != nil { sections.append(Section.recurringTransactions) }
-        if categories != nil { sections.append(Section.categories) }
-        if tags != nil { sections.append(Section.transactionTags) }
-        if rules != nil { sections.append(Section.categorizationRules) }
-        if !preferenceWrites.isEmpty { sections.append(Section.appSettings) }
-        return sections
-    }
 }
 
 extension JSONValue {
