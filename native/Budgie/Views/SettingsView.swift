@@ -162,6 +162,10 @@ struct SettingsView: View {
         rows.append(AnyView(SettingsToggleRow(
             symbol: "eye.slash", color: BudgieColor.warning, title: "Hide balances",
             subtitle: "Hide amounts in summaries, lists and widgets. Editors ask before showing saved amounts. Exports include values.", isOn: hideBinding, identifier: "settings.hideBalances")))
+        rows.append(AnyView(SettingsRow(
+            symbol: "mic", color: BudgieColor.info, title: "Voice entry",
+            subtitle: "Sends your recording, its transcript, today’s date and your category names to OpenAI.",
+            identifier: "settings.voiceDisclosure", action: nil, trailing: { EmptyView() })))
         return rows
     }
 

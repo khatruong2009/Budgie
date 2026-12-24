@@ -64,6 +64,8 @@ public enum PreferenceKey {
     // Native-only.
     public static let lastCommittedChecksum = "native.lastCommittedChecksum"
     public static let acknowledgedCorruptFiles = "native.acknowledgedCorruptFiles"
+    /// True once Continue was tapped on the voice sheet's OpenAI disclosure.
+    public static let voiceDisclosureAccepted = "native.voiceDisclosureAccepted"
 }
 
 public protocol PreferencesStore: AnyObject, Sendable {

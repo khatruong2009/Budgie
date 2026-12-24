@@ -1298,7 +1298,8 @@ what Flutter reads or shows):
   than Flutter's, from the shared sheet chrome. The mic-denied message
   wraps as "...Enable it in Settings / > Budgie." (Flutter breaks after
   "in"); the copy is unchanged and the wrap is accepted.
-- Swift explains what goes to OpenAI before it asks for microphone access.
+- The first time, Swift explains what goes to OpenAI before it asks for
+  microphone access.
   An explicit Stop and send or Send begins transcription. Timeout, audio
   interruptions and backgrounding stop capture locally. The person can
   send or discard a held recording. Flutter continues into transcription

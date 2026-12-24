@@ -173,7 +173,7 @@ final class VoiceEntryModel {
 
     // MARK: Lifecycle
 
-    /// Only a tap on Start after the disclosure can open the microphone.
+    /// The sheet calls this only once the disclosure has been accepted.
     func begin() {
         guard stage == .ready, isLive else { return }
         restartRecording()

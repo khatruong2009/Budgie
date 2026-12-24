@@ -1,8 +1,9 @@
 import BudgieCore
 import SwiftUI
 
-/// Every entry route lands on the same disclosure. Microphone permission,
-/// capture and sending are separate from showing or dismissing the sheet.
+/// The first time, every entry route lands on the OpenAI disclosure and
+/// nothing is recorded until Continue. After that the sheet opens recording.
+/// Sending always takes its own tap.
 ///
 /// It brings its own chrome, content-measured detent and dismissal lock
 /// (not dismissible while THINKING), so the host only swaps it for the
@@ -28,9 +29,11 @@ private struct VoiceSheetBody: View {
     @State private var entry: VoiceEntryModel
     @State private var contentHeight: CGFloat = 0
     @State private var transcriptRevealed = false
+    @State private var disclosureAccepted: Bool
 
     init(model: AppModel, onDraft: @escaping (VoiceDraft) -> Void, onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
+        _disclosureAccepted = State(initialValue: model.voiceDisclosureAccepted)
         let (apiKey, makeSession, maxSeconds) = Self.networking()
         // SwiftUI may run this init again and keep only the first `entry`,
         // so nothing here may hold a resource: the session is made on the
@@ -82,6 +85,7 @@ private struct VoiceSheetBody: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: entry.recordingStarts)
         .sensoryFeedback(.impact(weight: .light), trigger: entry.stops)
         .sensoryFeedback(.error, trigger: entry.errors)
+        .onAppear { if disclosureAccepted { entry.begin() } }
         .onDisappear { entry.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             transcriptRevealed = false
@@ -118,17 +122,26 @@ private struct VoiceSheetBody: View {
         }
     }
 
+    /// The one-time disclosure. Once accepted this shows only when leaving the
+    /// app cancelled the microphone prompt.
     private var introduction: some View {
         VStack(spacing: Metrics.spacingM) {
             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(BudgieColor.accent)
                 .accessibilityHidden(true)
             Text("Add by voice").textStyle(.sheetTitle).foregroundStyle(BudgieColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text("When you send, OpenAI uses your recording, transcript, today’s date and your income and expense category names, including custom ones, to draft an entry. You review it before saving.")
-                .textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("voice.disclosure")
-            PillButton(title: "Start recording", symbol: "mic.fill", filled: true, minHeight: Metrics.pillButtonHeight) {
+            if !disclosureAccepted {
+                Text("Budgie sends your recording, its transcript, today’s date and your category names to OpenAI to draft a transaction. You review it before saving.")
+                    .textStyle(.bodyMedium).foregroundStyle(BudgieColor.textSecondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("voice.disclosure")
+            }
+            PillButton(
+                title: disclosureAccepted ? "Start recording" : "Continue", symbol: disclosureAccepted ? "mic.fill" : nil,
+                filled: true, minHeight: Metrics.pillButtonHeight
+            ) {
+                model.acceptVoiceDisclosure()
+                disclosureAccepted = true
                 entry.begin()
             }
             .accessibilityIdentifier("voice.start")

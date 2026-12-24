@@ -132,7 +132,7 @@ Steps:
      numbers as the step 3 screenshots;
    - [ ] both widgets show the current month's cash flow in GBP. The
      Income and Expense buttons open their corresponding forms. Voice Add
-     shows the OpenAI disclosure before recording starts.
+     shows the OpenAI disclosure the first time, before recording starts.
    - [ ] the quick actions (after this first launch) are Add Expense, Add
      Income and Add by Voice, and each opens the right screen;
    - [ ] Safari `budgetapp://add-expense` opens the expense form.
@@ -188,7 +188,7 @@ and restore them afterwards.
   revealing an editor. Return to the draft and verify it asks to reveal
   again. Turn masking off and verify the same currency on both widgets.
 - [ ] From the Home mic and Voice Add widget, verify the explanation comes
-  before recording. With a synthetic phrase, interrupt a recording or
+  before the first recording and not again. With a synthetic phrase, interrupt a recording or
   wait for the time limit. Verify the sheet stops and offers to send the
   local recording. Choose Discard and check that no entry appears.
 - [ ] In landscape, check that the keyboard, tab bar and actions leave a

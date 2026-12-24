@@ -271,9 +271,13 @@ The key ships inside the app bundle, as it does in Flutter. Anyone with the IPA 
 - Show a user-facing message on 401/429 instead of retry loops.
 
 **Copy and disclosure.**
-Every route opens the same disclosure before microphone access. It names
-OpenAI and the recording, transcript, date and active category names. Start
-requests microphone access. Only **Stop and send** or **Send recording**
+The first voice entry, from any route, opens a disclosure before microphone
+access. It names OpenAI and the recording, transcript, date and active
+category names. Continue records agreement (`native.voiceDisclosureAccepted`)
+and requests microphone access; later entries start recording at once. Keep
+the disclosure: App Review guideline 5.1.2(i) requires telling people about
+personal data shared with third-party AI and getting permission first.
+Settings > Privacy repeats what is sent. Only **Stop and send** or **Send recording**
 initiates transcription. The time limit, backgrounding or an interruption
 stops capture locally. Discard or dismissal cancels work and removes the
 temporary file. After successful transcription the audio is discarded.

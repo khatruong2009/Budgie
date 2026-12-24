@@ -225,6 +225,12 @@ final class AppModel {
         case "0": OnboardingFlag.reset(preferences)
         default: break
         }
+        // Likewise for the one-time voice disclosure.
+        switch ProcessInfo.processInfo.environment["BUDGIE_VOICE_DISCLOSURE_ACCEPTED"] {
+        case "1": acceptVoiceDisclosure()
+        case "0": preferences.set(nil, forKey: PreferenceKey.voiceDisclosureAccepted)
+        default: break
+        }
         #endif
         themeMode = ThemeMode(rawValue: preferences.string(PreferenceKey.themeMode) ?? "") ?? .system
         insightPreferences = InsightPreferences.load(from: preferences, timeZone: calendar.timeZone)
@@ -561,6 +567,16 @@ final class AppModel {
     func completeOnboarding() {
         OnboardingFlag.markCompleted(preferences)
         showsOnboarding = false
+    }
+
+    // MARK: - Voice disclosure
+
+    /// Whether the user agreed to send voice entries to OpenAI. Until then
+    /// the voice sheet opens on the disclosure instead of recording.
+    var voiceDisclosureAccepted: Bool { preferences.bool(PreferenceKey.voiceDisclosureAccepted) == true }
+
+    func acceptVoiceDisclosure() {
+        preferences.set(.bool(true), forKey: PreferenceKey.voiceDisclosureAccepted)
     }
 
     static let dataLog = Logger(subsystem: AppIdentifiers.bundleID, category: "data")

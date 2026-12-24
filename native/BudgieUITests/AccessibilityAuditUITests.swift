@@ -259,17 +259,16 @@ final class AccessibilityAuditUITests: XCTestCase {
 
         // The voice sheet with the microphone denied: its error state, with
         // Try again and Cancel. Nothing reaches OpenAI.
-        extraEnvironment = ["BUDGIE_VOICE_MIC_DENIED": "1"]
+        extraEnvironment = ["BUDGIE_VOICE_MIC_DENIED": "1", "BUDGIE_VOICE_DISCLOSURE_ACCEPTED": "0"]
         launch()
         app.buttons["home.voice"].tapSettled()
         if expect(app.buttons["voice.start"], "the privacy disclosure") {
             XCTAssertTrue(app.staticTexts["Add by voice"].exists)
             let disclosure = app.staticTexts["voice.disclosure"].label
-            for phrase in ["When you send", "OpenAI", "recording", "transcript", "today’s date",
-                           "category names", "custom ones", "review it before saving"] {
+            for phrase in ["OpenAI", "recording", "transcript", "today’s date", "category names", "review it before saving"] {
                 XCTAssertTrue(disclosure.contains(phrase), "Missing from the spoken disclosure: \(phrase)")
             }
-            XCTAssertEqual(app.buttons["voice.start"].label, "Start recording")
+            XCTAssertEqual(app.buttons["voice.start"].label, "Continue")
             XCTAssertEqual(app.buttons["voice.cancel"].label, "Cancel")
             runner.audit("Voice entry disclosure")
             app.buttons["voice.start"].tapSettled()
@@ -280,5 +279,6 @@ final class AccessibilityAuditUITests: XCTestCase {
             _ = app.staticTexts["voice.message"].waitForNonExistence(timeout: 5)
         }
         app.launchEnvironment.removeValue(forKey: "BUDGIE_VOICE_MIC_DENIED")
+        app.launchEnvironment.removeValue(forKey: "BUDGIE_VOICE_DISCLOSURE_ACCEPTED")
     }
 }

@@ -471,7 +471,8 @@ The app refreshes this cache on launch, reporting month rollover and after
 verified writes to transactions or settings, including retry. WidgetKit is
 asked to reload timelines. Masking changes are mirrored immediately, even
 while a save needs a retry. No key in the financial store or Flutter
-preferences changes. Voice Add opens the disclosure before recording.
+preferences changes. Voice Add opens the voice sheet, which shows
+the disclosure once (`native.voiceDisclosureAccepted`) before recording.
 
 ### 11.2 Quick actions and deep links
 

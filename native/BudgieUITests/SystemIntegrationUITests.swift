@@ -57,10 +57,9 @@ final class SystemIntegrationUITests: XCTestCase {
     /// (system_flow.sh) shows the denied message, then cancels it.
     private func expectVoiceSheet(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "app did not open", file: file, line: line)
-        XCTAssertTrue(app.buttons["voice.start"].waitForExistence(timeout: 20), file: file, line: line)
-        XCTAssertTrue(app.staticTexts["voice.disclosure"].label.contains("OpenAI"), file: file, line: line)
-        app.buttons["voice.start"].tap()
         let message = app.staticTexts["voice.message"]
+        // The disclosure shows only until the first sheet accepts it.
+        if app.buttons["voice.start"].waitForExistence(timeout: 5) { app.buttons["voice.start"].tap() }
         XCTAssertTrue(message.waitForExistence(timeout: 20), "voice sheet not shown", file: file, line: line)
         XCTAssertEqual(message.label, "Microphone access is off. Enable it in Settings > Budgie.", file: file, line: line)
         snapshot("voice sheet")

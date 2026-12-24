@@ -808,8 +808,9 @@ tabs, clears a receipt while retaining errors and Retry.
 
 The Home mic, widget, URL and quick action all use `AddRoute.voice`.
 System material blurs the underlying screen while the voice sheet or
-its draft is open. The first sheet explains what goes to OpenAI and
-asks the user to start.
+its draft is open. The first time, the sheet explains what goes to OpenAI
+and records nothing until Continue. Later sheets open recording. Settings >
+Privacy repeats what is sent.
 Stop and send is separate from Discard. Interruption, background or the
 30-second limit leave a stopped recording on the device pending Send
 recording or Discard. Retry copy names whether another recording, audio

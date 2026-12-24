@@ -61,6 +61,7 @@ final class VoiceUITests: XCTestCase {
     /// stub and extra hooks.
     private func launch(stub: String? = nil, hooks: [String: String] = [:]) {
         app.launchEnvironment["BUDGIE_VOICE_AUDIO_FILE"] = audioURL.path
+        app.launchEnvironment["BUDGIE_VOICE_DISCLOSURE_ACCEPTED"] = "1"
         if let stub { app.launchEnvironment["BUDGIE_VOICE_STUB"] = stub }
         for (key, value) in hooks { app.launchEnvironment[key] = value }
         app.budgie()
@@ -73,17 +74,8 @@ final class VoiceUITests: XCTestCase {
     private var message: XCUIElement { app.staticTexts["voice.message"] }
     private var quoted: XCUIElement { app.staticTexts["voice.transcript"] }
 
-    private func startFromDisclosure(file: StaticString = #filePath, line: UInt = #line) {
-        let start = app.buttons["voice.start"]
-        XCTAssertTrue(start.waitForExistence(timeout: 10), file: file, line: line)
-        XCTAssertTrue(app.staticTexts["voice.disclosure"].label.contains("OpenAI"), file: file, line: line)
-        XCTAssertFalse(listening.exists, "no automatic recording", file: file, line: line)
-        start.tapSettled()
-    }
-
     private func openVoiceFromHome(file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["home.voice"].tapSettled()
-        startFromDisclosure()
         XCTAssertTrue(listening.waitForExistence(timeout: 15), "LISTENING not shown", file: file, line: line)
     }
 
@@ -110,6 +102,37 @@ final class VoiceUITests: XCTestCase {
 
     /// The form's selected category (the Category row's value).
     private var categoryWheel: String { app.formCategory.value as? String ?? "" }
+
+    // MARK: Disclosure
+
+    /// Nothing records until Continue. Cancel does not count as agreeing;
+    /// Continue does, for later sheets and later launches.
+    func testDisclosureShowsUntilContinueThenNeverAgain() throws {
+        launch(stub: plan(), hooks: ["BUDGIE_VOICE_DISCLOSURE_ACCEPTED": "0"])
+        let disclosure = app.staticTexts["voice.disclosure"]
+        app.buttons["home.voice"].tapSettled()
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 10))
+        XCTAssertTrue(disclosure.label.contains("OpenAI"))
+        XCTAssertFalse(listening.exists, "recording before the disclosure was accepted")
+        app.buttons["voice.cancel"].tapSettled()
+        XCTAssertTrue(disclosure.waitForNonExistence(timeout: 5))
+
+        app.buttons["home.voice"].tapSettled()
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 10), "Cancel was taken as agreement")
+        app.buttons["voice.start"].tapSettled()
+        XCTAssertTrue(listening.waitForExistence(timeout: 15))
+        app.buttons["voice.discard"].tapSettled()
+        XCTAssertTrue(listening.waitForNonExistence(timeout: 5))
+
+        openVoiceFromHome()
+        XCTAssertFalse(disclosure.exists)
+        app.launchEnvironment.removeValue(forKey: "BUDGIE_VOICE_DISCLOSURE_ACCEPTED")
+        app.terminate()
+        app.budgie()
+        openVoiceFromHome()
+        XCTAssertFalse(disclosure.exists, "shown again after a relaunch")
+        app.buttons["voice.discard"].tapSettled()
+    }
 
     // MARK: Happy path
 
@@ -251,7 +274,6 @@ final class VoiceUITests: XCTestCase {
     func testRecordingCapWaitsForSend() throws {
         launch(stub: plan(), hooks: ["BUDGIE_VOICE_MAX_SECONDS": "2"])
         app.buttons["home.voice"].tapSettled()
-        startFromDisclosure()
         XCTAssertTrue(app.buttons["voice.send"].waitForExistence(timeout: 20))
         XCTAssertFalse(thinking.exists)
         app.buttons["voice.send"].tapSettled()
@@ -269,7 +291,6 @@ final class VoiceUITests: XCTestCase {
         app.buttons["Add transaction"].tapSettled()
         XCTAssertTrue(app.staticTexts["Add Expense"].waitForExistence(timeout: 10))
         app.route("budgetapp://voice-add")
-        startFromDisclosure()
         expectError("Microphone access is off. Enable it in Settings > Budgie.")
         app.buttons["voice.cancel"].tapSettled()
         XCTAssertTrue(message.waitForNonExistence(timeout: 5), "the voice sheet did not close")
