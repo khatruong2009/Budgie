@@ -1,85 +1,84 @@
 import BudgieCore
 import SwiftUI
 
-/// Home's cash-flow hero: a ring of the month's income split into what was
-/// spent and what was kept (the whole ring in danger when spending passed
-/// income), the cash flow in whole units in the middle (never a sign;
-/// danger when negative) over the share kept, then a legend with the exact
-/// spent and kept (or short) amounts. The ring grows from 0 on first
-/// appearance (instant under Reduce Motion) and scales with Dynamic Type.
+/// Exact monthly net and a compact version of Budgie's spent/kept ring.
 struct HomeHero: View {
     let income: Double
     let expenses: Double
     let formatter: MoneyFormatter
 
-    @ScaledMetric(relativeTo: .largeTitle) private var ringSize: CGFloat = 236
+    @Environment(\.dynamicTypeSize) private var textSize
 
-    static let amountText = TextSpec(face: .gabaritoExtraBold, size: 44, tracking: -1.6, height: 1.0, tabular: true, relativeTo: .largeTitle)
-    private static let legendAmount = TextSpec(face: .monoMedium, size: 13, height: 1.25, tabular: true, relativeTo: .footnote)
+    static let amountText = TextSpec(face: .gabaritoExtraBold, size: 42, tracking: -1.4, height: 1.08, tabular: true, relativeTo: .largeTitle)
+
+    private var balance: NetAmount { NetAmount(income - expenses) }
+
+    private var share: String? {
+        let net = balance.value
+        guard income > 0, net > 0 else { return nil }
+        let percent = net / income * 100
+        if percent < 1 { return "<1%" }
+        if expenses > 0 && percent > 99 { return ">99%" }
+        return DartFixed.toStringAsFixed(percent, 0) + "%"
+    }
+
+    private var status: String {
+        if balance.value == 0 { return "Breaking even" }
+        return balance.isDeficit ? "Short this month" : "Saved this month"
+    }
 
     var body: some View {
-        let hero = HomeSummary.hero(income: income, expenses: expenses, formatter: formatter)
-        let cashFlow = income - expenses
-        let isNegative = hero.isNegative
-        let size = min(ringSize, 320)
-        let amount = formatter.format(abs(cashFlow), decimalDigits: 0)
-        let kept = formatter.format(abs(cashFlow))
-        let spent = formatter.format(expenses)
-
-        VStack(spacing: 18) {
-            ZStack {
-                CashFlowRing(income: income, expenses: expenses, thickness: 16)
-                    .frame(width: size, height: size)
-                VStack(spacing: Metrics.spacingXS) {
-                    Text("CASH FLOW")
-                        .textStyle(.eyebrow)
-                        .foregroundStyle(BudgieColor.textSecondary)
-                    RollingAmount(
-                        text: amount, color: isNegative ? BudgieColor.danger : BudgieColor.textPrimary,
-                        style: Self.amountText, hidden: formatter.hideBalances)
-                        // A fresh odometer each time balances are shown.
-                        .id(formatter.hideBalances)
-                    Text(status(cashFlow: cashFlow))
-                        .textStyle(.noteStrong)
-                        .foregroundStyle(
-                            isNegative ? BudgieColor.danger : cashFlow > 0 ? BudgieColor.income : BudgieColor.textSecondary)
-                        .singleLine()
+        let amount = balance.text(formatter)
+        let deficit = balance.isDeficit
+        let stacked = textSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+            VStack(alignment: .leading, spacing: Metrics.spacingXS) {
+                Text("Cash flow")
+                    .textStyle(.eyebrow)
+                    .foregroundStyle(BudgieColor.textSecondary)
+                RollingAmount(
+                    text: amount, color: deficit ? BudgieColor.danger : BudgieColor.textPrimary,
+                    style: Self.amountText, hidden: formatter.hideBalances, alignment: .leading)
+                    .id(formatter.hideBalances)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(status)
+                    .textStyle(.noteStrong)
+                    .foregroundStyle(deficit ? BudgieColor.danger : BudgieColor.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                ZStack {
+                    CashFlowRing(income: income, expenses: expenses, thickness: 10)
+                    if !stacked, let share {
+                        VStack(spacing: 0) {
+                            Text(share).textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                            Text("kept").textStyle(.caption).foregroundStyle(BudgieColor.textSecondary)
+                        }
+                    } else if !stacked {
+                        Image(systemName: deficit ? "arrow.down.right" : "equal")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(deficit ? BudgieColor.danger : BudgieColor.textSecondary)
+                    }
                 }
-                // Inside the ring's hole.
-                .frame(width: (size - 32) * 0.82)
+                .frame(width: 100, height: 100)
+                if stacked, let share {
+                    Text("\(share) kept").textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(hero.accessibilityLabel)
-
-            RowOrColumn(rowSpacing: 18, columnSpacing: 6) {
-                legend(spent: spent, kept: kept, isNegative: isNegative)
-            }
-            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity)
-        .padding(EdgeInsets(top: 22, leading: 24, bottom: 0, trailing: 24))
-    }
-
-    /// "34% kept", "Short this month" or "Breaking even".
-    private func status(cashFlow: Double) -> String {
-        if cashFlow < 0 { return "Short this month" }
-        if cashFlow == 0 || income <= 0 { return "Breaking even" }
-        return "\(Int((cashFlow / income * 100).rounded()))% kept"
-    }
-
-    @ViewBuilder
-    private func legend(spent: String, kept: String, isNegative: Bool) -> some View {
-        legendItem("Spent", spent, dot: isNegative ? BudgieColor.danger : BudgieColor.spent)
-        legendItem(isNegative ? "Short" : "Kept", kept, dot: isNegative ? BudgieColor.danger : BudgieColor.income)
-    }
-
-    private func legendItem(_ label: String, _ amount: String, dot: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(dot).frame(width: 8, height: 8).accessibilityHidden(true)
-            Text(label).textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
-            Text(amount).textStyle(Self.legendAmount).foregroundStyle(BudgieColor.textPrimary)
-        }
-        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Metrics.pageHorizontal)
+        .padding(.top, Metrics.spacingM)
+        // The clipped digit reels extend outside the visible hero. Keep
+        // VoiceOver's focus frame on the actual summary.
+        .contentShape(.accessibility, Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel("Cash flow, \(amount). \(status)." + (share.map { " \($0) kept." } ?? ""))
+        .accessibilityIdentifier("home.cashFlow")
     }
 }
 
@@ -97,7 +96,7 @@ private struct CashFlowRing: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let diameter = min(geometry.size.width, geometry.size.height) - thickness
+            let diameter = Double(min(geometry.size.width, geometry.size.height) - thickness)
             // Each join's visible gap is 6pt once the round caps are added.
             let gap = (6 + thickness) / (2 * .pi * diameter)
             let spentShare = income > 0 ? min(max(expenses / income, 0), 1) : (expenses > 0 ? 1 : 0)
@@ -105,13 +104,18 @@ private struct CashFlowRing: View {
             ZStack {
                 Circle().stroke(BudgieColor.track, lineWidth: thickness)
                 if income > 0 || expenses > 0 {
-                    if spentShare <= gap * 2 {
+                    if spentShare == 0 {
                         arc(0, t, BudgieColor.income)
-                    } else if spentShare >= 1 - gap * 2 {
+                    } else if spentShare == 1 {
                         arc(0, t, expenses > income ? BudgieColor.danger : BudgieColor.spent)
                     } else {
-                        arc(gap, (spentShare - gap) * t, BudgieColor.spent)
-                        arc(spentShare + gap, spentShare + gap + (1 - gap - spentShare - gap) * t, BudgieColor.income)
+                        // The gap and caps must never consume a small share.
+                        let smaller = min(spentShare, 1 - spentShare)
+                        let rounded = smaller > gap * 2
+                        let inset = rounded ? gap : min(smaller / 5, 2 / (.pi * diameter))
+                        arc(inset, inset + (spentShare - 2 * inset) * t, BudgieColor.spent, rounded: rounded)
+                        let start = spentShare + inset
+                        arc(start, start + (1 - spentShare - 2 * inset) * t, BudgieColor.income, rounded: rounded)
                     }
                 }
             }
@@ -125,10 +129,10 @@ private struct CashFlowRing: View {
         .accessibilityHidden(true)
     }
 
-    private func arc(_ from: Double, _ to: Double, _ color: Color) -> some View {
+    private func arc(_ from: Double, _ to: Double, _ color: Color, rounded: Bool = true) -> some View {
         Circle()
             .trim(from: from, to: max(from, to))
-            .stroke(color, style: StrokeStyle(lineWidth: thickness, lineCap: .round))
+            .stroke(color, style: StrokeStyle(lineWidth: thickness, lineCap: rounded ? .round : .butt))
             .rotationEffect(.degrees(-90))
     }
 }

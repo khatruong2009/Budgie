@@ -38,9 +38,7 @@ extension AppModel {
     /// and the Home Screen widget too (D12; Flutter's widget ignores it).
     @discardableResult
     func setHideBalances(_ hidden: Bool) async -> Bool {
-        let saved = await updateSettings("hideBalances") { $0.setHideBalances(hidden) }
-        syncWidgetPrivacy()
-        return saved
+        await updateSettings("hideBalances") { $0.setHideBalances(hidden) }
     }
 
     /// One `AppSettingsProvider` setter: memory, the preference mirror, then
@@ -57,6 +55,9 @@ extension AppModel {
             return true
         case .write(let key, let value):
             preferences.set(value, forKey: key)
+            // The widget mask mirrors the switch, even while disk writes
+            // are queued. Its balance and currency still wait for verification.
+            if key == PreferenceKey.hideBalances { syncWidgetPrivacy() }
             let saved = await persist([Section.appSettings])
             if !saved { Self.settingsLog.error("appSettings.\(field, privacy: .public) not saved; kept in memory") }
             return saved

@@ -22,7 +22,7 @@ struct RangeSheet: View {
                 .padding(.horizontal, Metrics.spacingXS)
             OptionListCard(count: options.count) { index in
                 OptionRow(
-                    title: CashFlowMath.rangeLabel(options[index]), selected: options[index] == selected,
+                    title: "Up to \(options[index]) active months", selected: options[index] == selected,
                     boldWhenSelected: true, identifier: "flow.range.\(options[index])"
                 ) {
                     onPick(options[index])
@@ -45,16 +45,23 @@ struct RangeSheet: View {
 /// beside the `yMMMM` title, the net on the feature card, then the Income
 /// and Expenses rows in a card. A snapshot of the tapped entry; no actions.
 struct MonthDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     let detail: CashFlowMath.MonthDetail
     let formatter: MoneyFormatter
 
     var body: some View {
-        let netColor = detail.netIsPositive ? BudgieColor.income : BudgieColor.danger
+        let netColor = NetAmount(detail.net).isDeficit ? BudgieColor.danger : BudgieColor.income
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                IconTile(symbol: "chart.bar.fill", color: netColor, size: 44)
+                if !textSize.isAccessibilitySize {
+                    IconTile(symbol: "chart.bar.fill", color: netColor, size: 44)
+                }
                 Text(detail.title)
                     .sheetTitleStyle()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CloseButton { dismiss() }
+                    .accessibilityIdentifier("flow.monthDetail.close")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             net.padding(.top, 18)
@@ -82,14 +89,15 @@ struct MonthDetailSheet: View {
     /// `featureAmount` (or `featureDanger` when negative). One element,
     /// "Net cash flow" with the amount as its value.
     private var net: some View {
-        let text = detail.netText(formatter)
+        let amount = NetAmount(detail.net)
+        let text = amount.text(formatter, plusForPositive: false)
         return VStack(alignment: .leading, spacing: 0) {
             Text("Net cash flow")
                 .textStyle(.featureLabel)
                 .foregroundStyle(BudgieColor.featureSecondary)
             Text(text)
                 .textStyle(.featureTotal)
-                .foregroundStyle(detail.netIsPositive ? BudgieColor.featureAmount : BudgieColor.featureDanger)
+                .foregroundStyle(amount.isDeficit ? BudgieColor.featureDanger : BudgieColor.featureAmount)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
         }
@@ -109,17 +117,17 @@ private struct MonthDetailRow: View {
     let color: Color
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        RowOrColumn(rowSpacing: 12, columnSpacing: Metrics.spacingXS, spreads: true) {
             Text(label)
                 .textStyle(.sheetRowLabel)
                 .foregroundStyle(BudgieColor.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             Text(amount)
                 .textStyle(.sheetRowValue)
                 .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .moneyLine()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
         .frame(minHeight: Metrics.formRowHeight)
         .accessibilityElement(children: .ignore)

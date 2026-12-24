@@ -76,37 +76,10 @@ final class AppLockUITests: XCTestCase {
         XCTAssertTrue(cancel.isHittable, "\(what) is not usable again", file: file, line: line)
     }
 
-    /// (a), (c): the cover is above a SwiftUI sheet while the app is
-    /// inactive, and going active removes it with the sheet still usable.
-    func testPrivacyCoverIsAboveASheet() throws {
-        launch(timeout: 3600)
-        openSheet()
-        XCTAssertFalse(cover.exists)
-
-        openControlCenter()
-        expectCovered("the sheet")
-        closeControlCenter()
-        expectUncovered("the sheet")
-        amount.enterText("7")
-        XCTAssertEqual(amount.value as? String, "7", "the sheet takes input again")
-    }
-
-    /// (b), (c): the same over the over-full-screen `AddFormHost` of a route.
-    func testPrivacyCoverIsAboveARoutedForm() throws {
-        launch(timeout: 3600)
-        openRoutedForm()
-
-        openControlCenter()
-        expectCovered("the routed form")
-        closeControlCenter()
-        expectUncovered("the routed form")
-        cancel.tap()
-        XCTAssertTrue(app.staticTexts["Add Expense"].waitForNonExistence(timeout: 5))
-    }
-
-    /// A focused field's keyboard (and its QuickType bar) sits in a window
-    /// above the cover's, so focus is resigned when the cover goes up. The
-    /// typed text stays.
+    /// The cover is above a SwiftUI sheet while the app is inactive, and going
+    /// active removes it with the sheet still usable. A focused field's
+    /// keyboard (and its QuickType bar) sits in a window above the cover's,
+    /// so focus is resigned when the cover goes up. The typed text stays.
     func testCoverDismissesTheKeyboardAndKeepsTheText() throws {
         launch(timeout: 3600)
         openSheet()
@@ -119,10 +92,13 @@ final class AppLockUITests: XCTestCase {
         closeControlCenter()
         expectUncovered("the sheet")
         XCTAssertEqual(amount.value as? String, "42", "the typed amount was lost")
+        // By count: the tap can put the insertion point before the last digit.
+        amount.enterText("7")
+        XCTAssertEqual((amount.value as? String)?.count, 3, "the sheet takes input again")
     }
 
-    /// (d): relocked after the background, the lock screen is above the
-    /// sheet and VoiceOver (the accessibility tree) reaches only it.
+    /// Relocked after the background, the lock screen is above the sheet and
+    /// VoiceOver (the accessibility tree) reaches only it.
     func testRelockShowsTheLockScreenAboveASheet() throws {
         launch(timeout: 0)
         openSheet()
@@ -140,11 +116,16 @@ final class AppLockUITests: XCTestCase {
         XCTAssertFalse(app.tabBars.buttons["Home"].exists, "the tabs are still in the accessibility tree while locked")
     }
 
-    /// (d): the same over a route's over-full-screen host, which leaves the
-    /// screens beneath it in the tree (`AddFormHost`).
+    /// The cover, then the lock screen, over a route's over-full-screen host,
+    /// which leaves the screens beneath it in the tree (`AddFormHost`).
     func testRelockShowsTheLockScreenAboveARoutedForm() throws {
         launch(timeout: 0)
         openRoutedForm()
+
+        openControlCenter()
+        expectCovered("the routed form")
+        closeControlCenter()
+        expectUncovered("the routed form")
 
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))

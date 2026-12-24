@@ -142,6 +142,11 @@ struct AddFormHostRoot: View {
 
     var body: some View {
         Color.clear
+            .background {
+                // Voice can open above any screen, including an editor.
+                // Keep its financial details out of the recording backdrop.
+                if route == .voice { Rectangle().fill(.regularMaterial) }
+            }
             .ignoresSafeArea()
             .accessibilityHidden(true)
             .sheet(item: $shown, onDismiss: close) { route in
@@ -159,6 +164,7 @@ struct AddFormHostRoot: View {
         case .expense: TransactionFormView(mode: .add(.expense))
         case .income: TransactionFormView(mode: .add(.income))
         case .voice: VoiceEntryFlow()
+        case .review(let record): TransactionFormView(mode: .edit(record))
         }
     }
 }

@@ -121,26 +121,28 @@ extension XCUIApplication {
     /// A tab's root page: selects the tab, then pops pushed pages until
     /// `marker` (an identifier that only the root has) shows.
     func goToTabRoot(_ tab: String, marker: String) {
-        tabBars.buttons[tab].tap()
+        // A sheet that is still closing covers the bar.
+        tabBars.buttons[tab].tapSettled()
         var pops = 0
         while !element(marker).waitForExistence(timeout: 1) && pops < 4 {
+            if tab == "Flow", buttons["flow.add"].exists { return }
             navigationBars.buttons.element(boundBy: 0).tap()
             pops += 1
         }
     }
 
     /// Deletes every transaction whose description contains `text` through
-    /// Flow's SEE ALL (search, swipe left, confirm). The search keyboard
-    /// stays up, and a row under it cannot be swiped (the swipe types into
-    /// the field), so the list is first dragged up above the keyboard.
+    /// Flow's SEE ALL (search, dismiss keyboard, swipe left, confirm).
     func deleteTransactions(containing text: String, file: StaticString = #filePath, line: UInt = #line) {
         goToTabRoot("Flow", marker: "flow.rangePill")
+        guard !buttons["flow.add"].exists else { return }
         let seeAll = buttons["See all transactions"].firstMatch
-        if !seeAll.isHittable { swipeUp() }
+        for _ in 0..<5 where !seeAll.isHittable { swipeUp() }
         seeAll.tapSettled(file: file, line: line)
         let search = textFields["flow.all.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10), "Flow SEE ALL", file: file, line: line)
         search.enterText(text)
+        if buttons["ledger.done"].exists { buttons["ledger.done"].tapSettled() }
         let rows = buttons.matching(identifier: "flow.all.row")
         while rows.firstMatch.waitForExistence(timeout: 3) {
             let row = rows.firstMatch
@@ -179,21 +181,38 @@ extension XCUIApplication {
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
     }
 
+    /// Scroll inside a tall dialog. An accessibility element can already
+    /// exist offscreen. Tapping it there can trigger XCTest's automatic
+    /// alert handler instead of the intended control.
+    func revealInDialog(_ control: XCUIElement) -> Bool {
+        guard control.waitForExistence(timeout: 5) else { return false }
+        for _ in 0..<6 {
+            if control.isHittable { return true }
+            let above = control.frame.midY < frame.midY
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.3 : 0.7))
+            let end = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.68 : 0.32))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        return control.isHittable
+    }
+
     /// Drags a bottom sheet down by one of its elements.
     func dragSheetDown(from element: XCUIElement) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
     }
 
-    /// Scrolls until `element` is wholly above the floating tab bar (a long
-    /// press behind it never raises the context menu, and a lone row almost
-    /// entirely behind the bar is tapped at its one visible corner).
+    /// Bring the whole target above both the tabs and any fixed action.
+    /// XCTest can report a sliver of a button as hittable, then tap its
+    /// centre inside the band at the bottom of the page.
     func revealAboveTabBar(_ element: XCUIElement) {
         let tabBar = tabBars.firstMatch
-        for _ in 0..<3 where element.frame.maxY > tabBar.frame.minY {
+        let addAccount = buttons["worth.add"]
+        let boundary = addAccount.exists ? min(addAccount.frame.minY, tabBar.frame.minY) : tabBar.frame.minY
+        for _ in 0..<3 where element.frame.maxY > boundary {
             swipeUp()
         }
-        XCTAssertLessThanOrEqual(element.frame.maxY, tabBar.frame.minY, "\(element) is behind the tab bar")
+        XCTAssertLessThanOrEqual(element.frame.maxY, boundary, "\(element) must clear the bottom controls")
     }
 
     /// Adds a transaction from Home: the FAB's form, switched to Income for
@@ -222,7 +241,7 @@ extension XCUIApplication {
             ok.tapSettled(file: file, line: line)
             XCTAssertTrue(ok.waitForNonExistence(timeout: 5), "the date picker closed", file: file, line: line)
         }
-        buttons["Add"].tapSettled(file: file, line: line)
+        buttons["form.add"].tapSettled(file: file, line: line)
         XCTAssertTrue(amountField.waitForNonExistence(timeout: 10), "the form closed after Add", file: file, line: line)
     }
 
@@ -296,9 +315,17 @@ extension XCUIElement {
     func replaceText(with text: String) {
         tapSettled()
         if let value = value as? String, !value.isEmpty, value != placeholderValue {
+            // A centre tap can put the insertion point before the last
+            // digit of a right-aligned amount. Verify the field is empty
+            // before typing the replacement.
+            coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
             typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+            guard waitUntil("value == nil OR value == '' OR value == %@", [placeholderValue ?? ""]) else {
+                XCTFail("The field retained part of its previous value")
+                return
+            }
         }
-        typeSettled(text)
+        if !text.isEmpty { typeSettled(text) }
     }
 
     /// Waits until `predicate` (evaluated against this element: `label`,

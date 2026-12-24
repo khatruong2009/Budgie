@@ -1,95 +1,60 @@
 import BudgieCore
 import SwiftUI
 
-/// 'Year over year' (`_buildYearOverYearCard`, hp:278-355): the selected
-/// calendar month's income and expenses against the same month a year
-/// earlier, each as a delta and two bars (this year in accent, last year in
-/// trackSecondary), then the legend. Percentages only, so nothing here is
-/// masked by Hide balances.
+/// Years and values label the tracks directly. A missing month has no
+/// percentage change and no track, unlike a recorded zero.
 struct YearOverYearCard: View {
     let yoy: CashFlowMath.YearOverYear
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         GlowCard {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text("Year over year")
-                        .textStyle(.cardTitle)
-                        .foregroundStyle(BudgieColor.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(yoy.headerText)
-                        .textStyle(.monoMonth)
-                        .foregroundStyle(BudgieColor.textTertiary)
-                        .accessibilityLabel(
-                            "\(DartDateFormat.yMMMM(yoy.currentMonth)) versus \(DartDateFormat.yMMMM(yoy.previousMonth))")
-                }
-                YearOverYearRow(
-                    label: "Income", row: yoy.income,
-                    deltaColor: yoy.incomeDeltaIsGood ? BudgieColor.income : BudgieColor.danger)
-                    .padding(.top, 18)
-                YearOverYearRow(
-                    label: "Expenses", row: yoy.expenses,
-                    deltaColor: yoy.expenseDeltaIsBad ? BudgieColor.danger : BudgieColor.income)
-                    .padding(.top, Metrics.spacingM)
-                HStack(spacing: 14) {
-                    LegendDot(color: BudgieColor.accent, label: "This year")
-                    LegendDot(color: BudgieColor.trackSecondary, label: "Last year")
-                }
-                .padding(.top, Metrics.spacingM)
-                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Metrics.spacingM) {
+                Text("Year over year").textStyle(.cardTitle)
+                    .foregroundStyle(BudgieColor.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                comparison("Income", row: yoy.income, favorable: yoy.incomeDeltaIsGood)
+                Hairline()
+                comparison("Expenses", row: yoy.expenses, favorable: !yoy.expenseDeltaIsBad)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("flow.yoy")
     }
-}
 
-/// `_YoyRow` (hp:881-941): label and delta, 6, this year's bar, 4, last
-/// year's bar (both 12pt; a zero fraction draws no fill).
-private struct YearOverYearRow: View {
-    let label: String
-    let row: CashFlowMath.YearOverYearRow
-    let deltaColor: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Metrics.spacingS) {
-                Text(label)
-                    .textStyle(.noteStrong)
-                    .foregroundStyle(BudgieColor.textSecondary)
-                Spacer(minLength: 0)
-                Text(row.deltaLabel)
-                    .textStyle(.footnoteBold)
-                    .foregroundStyle(deltaColor)
+    private func comparison(_ label: String, row: CashFlowMath.YearOverYearRow, favorable: Bool) -> some View {
+        let current = model.ledger.summary(forMonth: yoy.currentMonth).transactionCount > 0
+        let previous = model.ledger.summary(forMonth: yoy.previousMonth).transactionCount > 0
+        return VStack(alignment: .leading, spacing: Metrics.spacingS) {
+            RowOrColumn(spreads: true) {
+                Text(label).textStyle(.rowTitle).foregroundStyle(BudgieColor.textPrimary)
+                if current && previous {
+                    Text(row.previous == 0 && row.current == 0 ? "No change" : row.deltaLabel)
+                        .textStyle(.footnoteBold)
+                        .foregroundStyle(favorable ? BudgieColor.income : BudgieColor.danger)
+                }
             }
-            GlowProgressBar(value: row.thisYearFraction, height: 12, color: BudgieColor.accent)
-                .padding(.top, 6)
-            GlowProgressBar(value: row.lastYearFraction, height: 12, color: BudgieColor.trackSecondary, track: BudgieColor.track)
-                .padding(.top, Metrics.spacingXS)
+            track(yoy.currentMonth, recorded: current, amount: row.current, fraction: row.thisYearFraction,
+                  color: BudgieColor.accent)
+            track(yoy.previousMonth, recorded: previous, amount: row.previous, fraction: row.lastYearFraction,
+                  color: BudgieColor.comparison)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(row.delta == nil ? "New" : "\(row.deltaLabel) versus last year")
+        .accessibilityElement(children: .combine)
     }
-}
 
-/// `_LegendDot` (hp:943-978): an 8pt radius-3 square, 6, the label.
-private struct LegendDot: View {
-    let color: Color
-    let label: String
-
-    /// `rowSubtitle` w600.
-    private static let style = TextSpec(face: .gabaritoSemiBold, size: 12, height: 1.25, relativeTo: .caption)
-
-    var body: some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3, style: .circular)
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(label)
-                .textStyle(Self.style)
-                .foregroundStyle(BudgieColor.textSecondary)
+    private func track(_ month: DartDateTime, recorded: Bool, amount: Double, fraction: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            RowOrColumn(spreads: true) {
+                Text(FlowPeriod.label(month)).textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
+                Text(recorded ? model.moneyFormatter.format(amount) : "No entries")
+                    .textStyle(recorded ? .sheetRowValue : .note)
+                    .moneyLine()
+                    .foregroundStyle(recorded ? BudgieColor.textPrimary : BudgieColor.textSecondary)
+            }
+            if recorded {
+                GlowProgressBar(value: fraction, height: 10, color: color, track: BudgieColor.track)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

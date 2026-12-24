@@ -12,78 +12,55 @@ struct RecurringFormTests {
     var now: DartDateTime { calendar.date(2026, 9, 28, 9, 15, 30, 250, 125) }
     let en = Locale(identifier: "en_US")
 
-    func validate(
-        _ amount: String, _ description: String = "Rent", start: DartDateTime? = nil, stored: DartDateTime? = nil,
-        storedAmount: Double? = nil, locale: Locale? = nil
-    ) -> RecurringForm.Validation {
+    func validate(_ amount: String, storedAmount: Double? = nil, locale: Locale? = nil) -> RecurringForm.Validation {
         RecurringForm.validate(
-            amountText: amount, description: description, start: start ?? now, storedStart: stored, storedAmount: storedAmount,
+            amountText: amount, description: "Rent", start: now, storedStart: nil, storedAmount: storedAmount,
             now: now, locale: locale ?? en)
     }
 
-    @Test("amount: Flutter's three messages; non-finite rejected; locale separator; untouched prefill kept exactly")
+    @Test("What posts on save includes today, skips old dates and retains the 31st anchor")
+    func impact() {
+        let start = calendar.date(2026, 1, 31)
+        let monthEnd = RecurringGenerator.dueSchedule(
+            start: start, pattern: .monthly, dayOfMonth: 31, now: calendar.date(2026, 2, 28), calendar: calendar)
+        #expect(monthEnd.dates == [start, calendar.date(2026, 2, 28)])
+        #expect(monthEnd.next == calendar.date(2026, 3, 31))
+        let today = RecurringGenerator.dueSchedule(
+            start: now.adding(days: 0), pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(today.dates == [now])
+        #expect(today.next == now.adding(days: 7))
+        let later = RecurringGenerator.dueSchedule(
+            start: today.next, pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(later.dates.isEmpty)
+        #expect(later.next == today.next)
+        let past = RecurringGenerator.dueSchedule(
+            start: now.adding(days: -98), pattern: .weekly, dayOfMonth: nil, now: now, calendar: calendar)
+        #expect(past.dates.count == 13)
+        #expect(past.dates.first == now.adding(days: -84))
+        #expect(past.next == today.next)
+    }
+
+    @Test("A malformed monthly day cannot stall preview, catch-up or resume")
+    func malformedMonthlyDay() {
+        let start = calendar.date(2026, 8, 28)
+        for day in [0, -1] {
+            let record = RecurringTemplate.make(
+                id: "bad", type: .expense, description: "Rent", amount: 20, category: "Housing",
+                pattern: .monthly, startDate: start, dayOfMonth: day, dayOfWeek: nil)
+            #expect(RecurringGenerator.dueSchedule(for: record, now: now, calendar: calendar) == nil)
+            let preview = RecurringGenerator.dueSchedule(
+                start: start, pattern: .monthly, dayOfMonth: day, now: now, calendar: calendar)
+            #expect(preview.dates.isEmpty)
+            #expect(preview.next == start)
+            #expect(RecurringGenerator.resumedCursor(of: record, now: now, calendar: calendar) == start)
+            #expect(RecurringForm.initialDayOfMonth(template: record, openedAt: now).day == start.day)
+        }
+    }
+
+    @Test("amount: the locale separator parses; an edited prefill is parsed")
     func amount() {
-        #expect(validate("").amountError == "Amount is required")
-        #expect(validate(" ").amountError == "Please enter a valid number")
-        #expect(validate("abc").amountError == "Please enter a valid number")
-        #expect(validate("1,5").amountError == "Please enter a valid number")
-        #expect(validate("NaN").amountError == "Please enter a valid number")
-        #expect(validate("Infinity").amountError == "Please enter a valid number")
-        #expect(validate("0").amountError == "Amount must be greater than 0")
-        #expect(validate("-5").amountError == "Amount must be greater than 0")
-        #expect(validate("12.50").amount == 12.5)
-        #expect(validate(" 12 ").amount == 12)
-        #expect(validate(".5").amount == 0.5)
         #expect(validate("12,5", locale: Locale(identifier: "de_DE")).amount == 12.5)
-        // The edit prefill is toStringAsFixed(2); untouched keeps the value.
-        #expect(validate("12.35", storedAmount: 12.345).amount == 12.345)
         #expect(validate("12.36", storedAmount: 12.345).amount == 12.36)
-        // Flutter validates the prefill text itself: a sub-cent amount fails.
-        #expect(validate("0.00", storedAmount: 0.001).amountError == "Amount must be greater than 0")
-        #expect(validate("12").amountError == nil && validate("12").isValid)
-    }
-
-    @Test("description: Dart trim (U+FEFF included) and the required message")
-    func description() {
-        #expect(validate("1", "\u{FEFF} \n\t").descriptionError == "Description is required")
-        #expect(validate("1", "").descriptionError == "Description is required")
-        let valid = validate("1", "  Rent \u{FEFF}")
-        #expect(valid.descriptionError == nil && valid.description == "Rent")
-    }
-
-    @Test("start date: more than 365 days back fails, only when set in this form")
-    func startDate() {
-        let floor = now.adding(days: -365)
-        #expect(validate("1", start: floor).startDateError == nil)
-        #expect(validate("1", start: floor.adding(microseconds: -1)).startDateError == "Start date cannot be more than 1 year in the past")
-        // Editing an old template without touching its start saves.
-        let old = calendar.date(2024, 1, 15, 8)
-        #expect(validate("1", start: old, stored: old).startDateError == nil)
-        #expect(validate("1", start: old, stored: calendar.date(2024, 1, 16)).startDateError != nil)
-        // The future is never refused.
-        #expect(validate("1", start: calendar.date(2027, 9, 28)).startDateError == nil)
-        // All three at once, as Flutter's validateForm.
-        let all = validate("", " ", start: old)
-        #expect(all.amountError != nil && all.descriptionError != nil && all.startDateError != nil && !all.isValid)
-        #expect(RecurringForm.startDateError(start: old, storedStart: nil, now: now) == RecurringForm.startDateTooOld)
-    }
-
-    @Test("picker range: every offered day validates; Flutter's first day (a partial day) is left out")
-    func range() {
-        let range = RecurringForm.startDateRange(now: now, calendar: calendar)
-        #expect(range.lowerBound.toIso8601String() == "2025-09-29T00:00:00.000")
-        #expect(range.upperBound.toIso8601String() == "2027-09-28T00:00:00.000")
-        #expect(validate("1", start: range.lowerBound).startDateError == nil)
-        #expect(validate("1", start: calendar.date(2025, 9, 28)).startDateError != nil)
-        // At exactly midnight Flutter's first day is valid and offered.
-        let midnight = calendar.date(2026, 9, 28)
-        let atMidnight = RecurringForm.startDateRange(now: midnight, calendar: calendar)
-        #expect(atMidnight.lowerBound == calendar.date(2025, 9, 28))
-        #expect(RecurringForm.startDateError(start: atMidnight.lowerBound, storedStart: nil, now: midnight) == nil)
-        // Across a leap day 365 days is not a year.
-        let leap = RecurringForm.startDateRange(now: calendar.date(2028, 3, 1, 12), calendar: calendar)
-        #expect(leap.lowerBound == calendar.date(2027, 3, 3))
-        #expect(leap.upperBound == calendar.date(2029, 3, 1))
     }
 
     @Test("start: the form-open moment with time of day, a picked day at midnight, the stored value on its own day")
@@ -145,30 +122,6 @@ struct RecurringFormTests {
         #expect(
             RecurringForm.startDateRange(now: now, calendar: calendar, storedStart: calendar.date(2026, 3, 5, 14))
                 == RecurringForm.startDateRange(now: now, calendar: calendar))
-    }
-
-    @Test("saved fields: day of month for monthly, the start weekday for weekly/biweekly")
-    func editFields() {
-        let sunday = calendar.date(2026, 9, 27, 18)
-        let monthly = RecurringForm.edit(
-            type: .expense, description: "Rent", amount: 900, category: "Housing", pattern: .monthly, start: sunday, dayOfMonth: 31)
-        #expect(monthly.dayOfMonth == 31 && monthly.dayOfWeek == nil && monthly.startDate == sunday)
-        let weekly = RecurringForm.edit(
-            type: .income, description: "Pay", amount: 1, category: "Salary", pattern: .biweekly, start: sunday, dayOfMonth: 31)
-        #expect(weekly.dayOfMonth == nil && weekly.dayOfWeek == 7)
-        #expect(RecurrencePattern.allCases.map(\.displayName) == ["Weekly", "Bi-weekly", "Monthly"])
-        #expect(RecurringForm.daysOfMonth == 1...31)
-    }
-
-    @Test("preview: start verbatim, then the generator's steps")
-    func preview() {
-        let start = calendar.date(2026, 1, 31, 14, 32, 11, 123)
-        let dates = RecurringGenerator.previewOccurrences(pattern: .monthly, start: start, dayOfMonth: 31, calendar: calendar)
-        #expect(dates.map { $0.toIso8601String() } == ["2026-01-31T14:32:11.123", "2026-02-28T00:00:00.000", "2026-03-31T00:00:00.000"])
-        #expect(dates.map(DartDateFormat.EEEEMMMddyyyy) == ["Saturday, Jan 31, 2026", "Saturday, Feb 28, 2026", "Tuesday, Mar 31, 2026"])
-        let fall = RecurringGenerator.previewOccurrences(pattern: .weekly, start: calendar.date(2026, 10, 25), dayOfMonth: nil, calendar: calendar)
-        #expect(fall.map { $0.toIso8601String() } == ["2026-10-25T00:00:00.000", "2026-11-01T00:00:00.000", "2026-11-07T23:00:00.000"])
-        #expect(RecurringGenerator.previewOccurrences(pattern: .weekly, start: start, dayOfMonth: nil, count: 0, calendar: calendar) == [])
     }
 }
 

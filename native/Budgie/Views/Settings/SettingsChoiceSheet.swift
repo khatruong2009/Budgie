@@ -13,6 +13,8 @@ struct SettingsChoiceSheet<Value: Hashable & Sendable>: View {
     let title: String
     let choices: [SettingsChoice<Value>]
     let current: Value
+    var explanation: String? = nil
+    var sample: ((Value) -> String)? = nil
     let onPick: (Value) async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -30,8 +32,16 @@ struct SettingsChoiceSheet<Value: Hashable & Sendable>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChangeCompat { headerHeight = $0.height }
             ScrollView {
-                OptionListCard(count: choices.count) { index in
-                    row(choices[index])
+                VStack(alignment: .leading, spacing: Metrics.spacingM) {
+                    if let explanation {
+                        Text(explanation)
+                            .textStyle(.bodyMedium)
+                            .foregroundStyle(BudgieColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    OptionListCard(count: choices.count) { index in
+                        row(choices[index])
+                    }
                 }
                 .padding(EdgeInsets(top: 0, leading: Metrics.pageHorizontal, bottom: Metrics.spacingM, trailing: Metrics.pageHorizontal))
                 .onGeometryChangeCompat { listHeight = $0.height }
@@ -55,7 +65,7 @@ struct SettingsChoiceSheet<Value: Hashable & Sendable>: View {
 
     /// A row: the label and the 24pt check box, at least 48 tall.
     private func row(_ choice: SettingsChoice<Value>) -> some View {
-        OptionRow(title: choice.label, selected: choice.value == current) {
+        OptionRow(title: choice.label, selected: choice.value == current, explicitLabel: true, subtitle: sample?(choice.value)) {
             guard !picking else { return }
             picking = true
             Task {

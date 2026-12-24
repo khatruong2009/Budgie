@@ -5,8 +5,6 @@ public struct NetWorthHistoryPoint: Hashable, Sendable {
     public let date: DartDateTime
     public let assets: Double
     public let liabilities: Double
-    public let assetCount: Int
-    public let liabilityCount: Int
     public let granularity: Granularity
     public var netWorth: Double { assets - liabilities }
 }
@@ -51,10 +49,6 @@ extension FinancialData {
         (entries ?? netWorthEntries).filter { $0.type == type }.map { $0.amount(at: date) ?? 0 }.reduce(0, +)
     }
 
-    func count(at date: DartDateTime, _ type: NetWorthEntryType, in entries: [NetWorthEntryRecord]? = nil) -> Int {
-        (entries ?? netWorthEntries).filter { $0.type == type && $0.amount(at: date) != nil }.count
-    }
-
     public func totalAssets(forMonth month: DartDateTime) -> Double {
         sum(at: calendar.endOfNetWorthMonth(month), .asset)
     }
@@ -71,22 +65,8 @@ extension FinancialData {
         netWorthEntries.contains { $0.amount(forMonth: month, calendar: calendar) != nil }
     }
 
-    // Test-only: checked against Fixtures/worth
-    public func trackedNetWorthEntryCount(forMonth month: DartDateTime) -> Int {
-        netWorthEntries.filter { $0.amount(forMonth: month, calendar: calendar) != nil }.count
-    }
-
     public func updatedNetWorthEntryCount(forMonth month: DartDateTime) -> Int {
         netWorthEntries.filter { $0.snapshot(forMonth: month) != nil }.count
-    }
-
-    // Test-only: checked against Fixtures/worth
-    public func staleNetWorthEntryCount(forMonth month: DartDateTime) -> Int {
-        let key = calendar.netWorthMonthKey(month)
-        return netWorthEntries.filter { entry in
-            guard let latest = entry.latestSnapshot(through: calendar.endOfNetWorthMonth(month)) else { return false }
-            return calendar.netWorthMonthKey(latest.recordedAt) != key
-        }.count
     }
 
     public func netWorthChange(forMonth month: DartDateTime) -> Double? {
@@ -161,7 +141,6 @@ extension FinancialData {
     ) -> NetWorthHistoryPoint {
         NetWorthHistoryPoint(
             date: display, assets: sum(at: effective, .asset, in: entries),
-            liabilities: sum(at: effective, .liability, in: entries), assetCount: count(at: effective, .asset, in: entries),
-            liabilityCount: count(at: effective, .liability, in: entries), granularity: granularity)
+            liabilities: sum(at: effective, .liability, in: entries), granularity: granularity)
     }
 }

@@ -19,6 +19,12 @@ struct AccountEditorDialog: View {
     let dismiss: () -> Void
 
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var focusRequest: FieldFocus?
+    private enum Target { case month, grid }
+    private var scrollAll: Bool { textSize >= .xxLarge || verticalSize == .compact }
+
     @State private var name: String
     @State private var amountText: String
     @State private var type: NetWorthEntryType
@@ -51,24 +57,29 @@ struct AccountEditorDialog: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            banner
-            // Fields scroll; the insets sit inside so the focus ring is not clipped.
-            DialogScroll {
-                VStack(spacing: 12) {
-                    BudgieField(
-                        title: "Balance", text: $amountText, prompt: "0.00", keyboard: .decimalPad,
-                        error: amountError, style: .amount, prefix: AmountInput.currencySymbol(model.moneyFormatter),
-                        accessibilityTitle: type == .asset ? "Asset balance" : "Liability balance")
-                    BudgieField(
-                        title: "Account name", text: $name, prompt: "Account name", symbol: Self.walletSymbol,
-                        capitalization: .words, error: nameError, style: .inline)
-                    typeAndMonth
+            if !scrollAll { banner }
+            ScrollViewReader { reader in
+                DialogScroll {
+                    VStack(spacing: 0) {
+                        if scrollAll { banner }
+                        fields
+                        if scrollAll { buttons }
+                    }
                 }
-                .padding(EdgeInsets(top: 20, leading: 20, bottom: 0, trailing: 20))
+                .onChange(of: pickingMonth) { _, open in
+                    // Wait until the expanded or collapsed content has
+                    // laid out. The old content height can otherwise clamp
+                    // the offset before the last months have appeared.
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard open == pickingMonth else { return }
+                        reader.scrollTo(open ? Target.grid : Target.month, anchor: .center)
+                    }
+                }
             }
-            buttons
-                .padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20))
+            if !scrollAll { buttons }
         }
+        .validationFocus(focusRequest)
         .onChange(of: amountText) { old, new in
             if let replacement = Self.sanitizedAmount(old: old, new: new, prefill: prefill.text) { amountText = replacement }
         }
@@ -77,6 +88,23 @@ struct AccountEditorDialog: View {
         // A container, so the identifier does not replace the fields' own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("worth.editor")
+        .protectAmounts(model.moneyFormatter.hideBalances && isEditing, cancel: dismiss)
+    }
+
+    private var fields: some View {
+        VStack(spacing: 12) {
+            BudgieField(
+                title: "Balance", text: $amountText, prompt: "0.00", keyboard: .decimalPad,
+                error: amountError, style: .amount, prefix: AmountInput.currencySymbol(model.moneyFormatter),
+                accessibilityTitle: type == .asset ? "Asset balance" : "Liability balance")
+            BudgieField(
+                title: "Account name", text: $name, prompt: "Account name", symbol: Self.walletSymbol,
+                capitalization: .words, error: nameError, style: .inline)
+            typeAndMonth
+        }
+        .padding(EdgeInsets(top: 20, leading: 20, bottom: 0, trailing: 20))
+        .onChange(of: name) { nameError = nil }
+        .onChange(of: amountText) { amountError = nil }
     }
 
     /// Material `account_balance_wallet_rounded`: SF's bifold wallet where
@@ -98,29 +126,24 @@ struct AccountEditorDialog: View {
 
     private var banner: some View {
         HStack(spacing: 0) {
-            IconTile(symbol: type.arrowSymbol, color: accent, size: 44, iconSize: 22)
+            if !textSize.isAccessibilitySize {
+                IconTile(symbol: type.arrowSymbol, color: accent, size: 44, iconSize: 22)
+            }
             VStack(alignment: .leading, spacing: Metrics.spacingXXS) {
                 Text(isEditing ? "Edit account" : "Add account")
                     .sheetTitleStyle()
+                    .allowsTightening(true)
+                    .wrapsWords()
                 Text(DartDateFormat.yMMMM(entryMonth))
                     .textStyle(.rowSubtitle)
                     .foregroundStyle(BudgieColor.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 14)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(BudgieColor.textPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(BudgieColor.dialogCloseFill, in: Circle())
-                    // The circle draws 32pt; the tap area is 44.
-                    .tapArea(horizontal: 6, vertical: 6)
-            }
-            .buttonStyle(.plain)
-            .disabled(saving)
-            .accessibilityLabel("Close")
-            .accessibilityIdentifier("worth.editor.close")
+            .padding(.leading, textSize.isAccessibilitySize ? 0 : 14)
+            .padding(.trailing, Metrics.spacingS)
+            CloseButton(action: dismiss)
+                .disabled(saving)
+                .accessibilityIdentifier("worth.editor.close")
         }
         .padding(EdgeInsets(top: 20, leading: 20, bottom: 14, trailing: 20))
         // A flat tint of the type colour (Flutter: a green or red gradient).
@@ -138,12 +161,11 @@ struct AccountEditorDialog: View {
 
     private var typeAndMonth: some View {
         VStack(spacing: Metrics.spacingS) {
-            HStack(spacing: Metrics.spacingS) {
-                TypeToggle(type: $type) { typeTaps += 1 }
-                monthButton
-            }
+            TypeToggle(type: $type) { typeTaps += 1 }
+            monthButton.id(Target.month)
             if pickingMonth {
                 BalanceMonthGrid(selected: entryMonth, now: model.now, calendar: request.calendar, pick: pickMonth)
+                    .id(Target.grid)
             }
         }
     }
@@ -160,11 +182,13 @@ struct AccountEditorDialog: View {
                 Image(systemName: "calendar")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(BudgieColor.textSecondary)
-                Text(DartDateFormat.yMMMM(entryMonth))
+                Text(textSize.isAccessibilitySize
+                    ? "\(DartDateFormat.MMM(entryMonth)) \(DartDateFormat.y(entryMonth))"
+                    : DartDateFormat.yMMMM(entryMonth))
                     .textStyle(.rowTitle)
                     .foregroundStyle(BudgieColor.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.down")
+                Image(systemName: pickingMonth ? "chevron.up" : "chevron.down")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(BudgieColor.textSecondary)
             }
@@ -176,6 +200,7 @@ struct AccountEditorDialog: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Balance month")
+        .accessibilityHint(pickingMonth ? "Closes the month picker" : "Choose a different month")
         .accessibilityValue(DartDateFormat.yMMMM(entryMonth))
         .accessibilityIdentifier("worth.editor.month")
         .sensoryFeedback(.impact(weight: .light), trigger: monthTaps)
@@ -203,6 +228,7 @@ struct AccountEditorDialog: View {
         ) {
             Task { await save() }
         }
+        .padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20))
     }
 
     // MARK: - Save
@@ -214,11 +240,13 @@ struct AccountEditorDialog: View {
         let trimmed = DartString.trim(name)
         if trimmed.isEmpty {
             nameError = "Name is required"
+            focusRequest = FieldFocus("Account name")
             AccessibilityNotification.Announcement("Name is required").post()
             return
         }
         guard var amount = NetWorthAmountInput.parse(amountText) else {
             amountError = "Enter a valid balance"
+            focusRequest = FieldFocus("Balance")
             AccessibilityNotification.Announcement("Enter a valid balance").post()
             return
         }
@@ -253,18 +281,17 @@ struct AccountEditorDialog: View {
 
 // MARK: - Type toggle
 
-/// `_TypeToggle` as a compact segmented control: Asset (green, north-east
-/// arrow) and Liability (rose, south-west arrow), 44pt wide segments on the
-/// field fill with a card border. The selected one fills with its colour,
-/// arrow on-accent; the names are VoiceOver labels (the banner, the arrow
-/// tile and the Save pill also follow the type). Every tap ticks, as
-/// Flutter.
+/// Names remain visible even without the type colour or arrow.
 private struct TypeToggle: View {
     @Binding var type: NetWorthEntryType
     let onTap: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: Metrics.spacingXXS) {
+        let layout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: Metrics.spacingXXS))
+            : AnyLayout(HStackLayout(spacing: Metrics.spacingXXS))
+        layout {
             segment(.asset, "Asset", symbol: "arrow.up.right", color: BudgieColor.income)
             segment(.liability, "Liability", symbol: "arrow.down.left", color: BudgieColor.danger)
         }
@@ -279,13 +306,17 @@ private struct TypeToggle: View {
             onTap()
             type = value
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(selected ? BudgieColor.onAccent : BudgieColor.textSecondary)
-                .frame(width: Metrics.touchTarget, height: 38)
-                .background(selected ? color : Color.clear, in: shape)
-                // 38pt tall inside the 3pt inset; the tap area is 44.
-                .tapArea(vertical: 3)
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .bold))
+                    .accessibilityHidden(true)
+                Text(title).textStyle(.chipLabel).fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(selected ? BudgieColor.onAccent : BudgieColor.textSecondary)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: Metrics.touchTarget)
+            .background(selected ? color : Color.clear, in: shape)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .motion(Motion.easeInOut(0.22), value: selected)
@@ -308,7 +339,13 @@ private struct BalanceMonthGrid: View {
     let calendar: DartCalendar
     let pick: (DartDateTime) -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var year: Int
+
+    private var columns: Int {
+        if textSize.isAccessibilitySize { return 2 }
+        return textSize >= .xxLarge ? 3 : 4
+    }
 
     init(selected: DartDateTime, now: DartDateTime, calendar: DartCalendar, pick: @escaping (DartDateTime) -> Void) {
         self.selected = selected
@@ -330,9 +367,15 @@ private struct BalanceMonthGrid: View {
                     .accessibilityLabel("Year \(year)")
                 stepButton("chevron.right", label: "Next year", enabled: year < now.year) { year += 1 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Metrics.spacingS), count: 4), spacing: Metrics.spacingS) {
-                ForEach(1...12, id: \.self) { month in
-                    monthButton(calendar.date(year, month))
+            // The editor always has twelve months. Lay them all out so
+            // scrolling, focus and year changes have a stable destination.
+            Grid(horizontalSpacing: Metrics.spacingS, verticalSpacing: Metrics.spacingS) {
+                ForEach(0..<(12 / columns), id: \.self) { row in
+                    GridRow {
+                        ForEach(0..<columns, id: \.self) { column in
+                            monthButton(calendar.date(year, row * columns + column + 1))
+                        }
+                    }
                 }
             }
         }
@@ -351,10 +394,10 @@ private struct BalanceMonthGrid: View {
                 .textStyle(isSelected ? WorthStyle.chipBold : .chipLabel)
                 .foregroundStyle(
                     isSelected ? BudgieColor.selectionText : enabled ? BudgieColor.textPrimary : BudgieColor.textTertiary)
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: Metrics.touchTarget)
                 .background(isSelected ? BudgieColor.selectionFill : Color.clear, in: shape)
-                // The cell draws 36pt tall; the tap area is 44.
-                .tapArea(vertical: 4)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

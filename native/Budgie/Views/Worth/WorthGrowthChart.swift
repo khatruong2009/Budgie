@@ -2,7 +2,7 @@ import BudgieCore
 import SwiftUI
 
 /// The "Growth" card (`_GrowthChartCard`, NW:386-587): the title with the
-/// mono 6M / 1Y / ALL pills, then the 180pt chart of the net worth history
+/// mono 6M / 1Y / Max pills, then the 180pt chart of the net worth history
 /// (all of it, up to 24 points, whatever month is selected) and the first /
 /// middle / last axis labels; "Add balance updates to build your growth
 /// chart." without history. Changing the range clears the scrub selection.
@@ -13,17 +13,16 @@ struct WorthGrowthCard: View {
     let calendar: DartCalendar
     let formatter: MoneyFormatter
 
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var selected: Int?
 
     var body: some View {
         let points = range.filter(history, calendar: calendar)
         GlowCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                // The pills drop under the title when the row is too narrow
-                // for both (the largest text sizes).
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) { growthTitle.frame(maxWidth: .infinity, alignment: .leading); growthRange }
-                    VStack(alignment: .leading, spacing: Metrics.spacingS) { growthTitle; growthRange }
+                RowOrColumn(columnSpacing: Metrics.spacingS, spreads: true) {
+                    growthTitle
+                    growthRange
                 }
                 .padding(.horizontal, Metrics.spacingXS)
                 if points.isEmpty {
@@ -34,17 +33,41 @@ struct WorthGrowthCard: View {
                         .frame(maxWidth: .infinity, minHeight: 180)
                         .padding(.top, 12)
                 } else {
+                    Text(Self.period(points))
+                        .textStyle(.noteStrong).foregroundStyle(BudgieColor.textSecondary)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("worth.growth.period")
                     GrowthChart(points: points, selected: $selected, formatter: formatter)
                         .frame(height: 180)
                         .padding(.top, 12)
-                    axisLabels(points)
-                        .padding(.top, 6)
+                    if points.count > 1, !textSize.isAccessibilitySize {
+                        axisLabels(points).padding(.top, 6)
+                    }
+                    Text(Self.scope(points, maximum: range == .all))
+                        .textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
+                        .padding(.top, 10)
                 }
             }
             .padding(EdgeInsets(top: 20, leading: 16, bottom: 12, trailing: 16))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("worth.growth")
+    }
+
+    static func period(_ points: [NetWorthHistoryPoint]) -> String {
+        func date(_ point: NetWorthHistoryPoint) -> String {
+            point.granularity == .month ? DartDateFormat.yMMMM(point.date) : DartDateFormat.yMMMd(point.date)
+        }
+        guard let first = points.first, let last = points.last else { return "" }
+        return points.count == 1 ? date(first) : "\(date(first)) to \(date(last))"
+    }
+
+    static func scope(_ points: [NetWorthHistoryPoint], maximum: Bool) -> String {
+        let grouped = points.contains { $0.granularity == .month }
+        var text = "\(points.count) point\(points.count == 1 ? "" : "s") through the latest update."
+        if maximum { text += " Max shows up to 24 points." }
+        if grouped { text += " Older updates are grouped by month." }
+        return text
     }
 
     private var growthTitle: some View {
@@ -55,7 +78,7 @@ struct WorthGrowthCard: View {
     }
 
     private var growthRange: some View {
-        SegmentedPills(items: NetWorthGrowthRange.allCases.map(\.label), selection: rangeIndex, mono: true)
+        SegmentedPills(items: NetWorthGrowthRange.allCases.map { $0 == .all ? "Max" : $0.label }, selection: rangeIndex, mono: true)
             .accessibilityIdentifier("worth.growth.range")
     }
 
@@ -177,8 +200,8 @@ private struct GrowthChart: View {
 /// negative), then the dots (radius 5 with a 3pt ring outside) on the last
 /// spot and the selected one: #F2F2FA with a green 50% ring on the last
 /// spot while nothing is selected, else green with a green 25% ring. Lines
-/// use fl_chart's cubic (smoothness 0.28, flat first tangent, overshoot
-/// allowed) and round caps. Drawn 10pt beyond the box, since fl_chart does
+/// use a bounded cubic (smoothness 0.28, flat first tangent) and round
+/// caps. Drawn 10pt beyond the box, since fl_chart does
 /// not clip the end dot or caps. `values` animate as one vector, so the
 /// scale and grid follow the spots.
 private struct GrowthPlot: View, Animatable {

@@ -51,10 +51,9 @@ private func load(_ sections: JSONObject, now: DartDateTime) -> FinancialData.Lo
         newID: { "unexpected-\(UUID().uuidString.lowercased())" })
 }
 
-/// One recorded op applied to `data` (the edit with Flutter's rule pass
-/// when `flutterRules`).
+/// One recorded op applied to `data`.
 private func apply(
-    _ step: J, to data: inout FinancialData, now: DartDateTime, flutterRules: Bool = false
+    _ step: J, to data: inout FinancialData, now: DartDateTime
 ) throws(CategoryEditError) -> CategoryEditResult {
     switch step["op"].string! {
     case "add":
@@ -66,7 +65,7 @@ private func apply(
     case "edit":
         return try data.updateCategory(
             id: step["id"].string!, name: step["name"].string!, iconIdentifier: step["icon"].string!,
-            colorToken: step["color"].string!, now: now, restrictRulesByType: !flutterRules)
+            colorToken: step["color"].string!, now: now)
     case "archive":
         return try data.setCategoryArchived(id: step["id"].string!, step["archived"].bool!)
     case "move":
@@ -86,8 +85,8 @@ struct CategoryParityTests {
     /// all five sections are identical for data Dart wrote itself, the
     /// models' memory agrees, and what Swift wrote loads back unchanged with
     /// nothing for the launch pass to add. D6 (rules of the other type keep
-    /// their name) is the one expected difference: at those steps Swift with
-    /// Flutter's rule pass reproduces Dart's real rules section.
+    /// their name) is the one expected difference: at those steps the fixture's
+    /// rules section holds the D6 result.
     @Test("mutation scenarios")
     func mutations() throws {
         let f = try Fixtures.json("categories/mutations.json")
@@ -97,7 +96,7 @@ struct CategoryParityTests {
         #expect(scenarios.map { $0["name"].string! } == [
             "add", "edit", "archive_move", "cascade", "foreign", "sequence_11", "sequence_22", "sequence_33",
         ])
-        var d6Steps = 0, cascades = 0
+        var cascades = 0
         for s in scenarios {
             let name = s["name"].string!
             let byteComparable = s["byteComparable"].bool!
@@ -141,23 +140,6 @@ struct CategoryParityTests {
                 }
                 if result.rename != nil { cascades += 1 }
 
-                // D6 isolated: Flutter's rule pass gives Dart's real rules.
-                if step["d6"].bool == true {
-                    d6Steps += 1
-                    var flutter = before
-                    _ = try? apply(step, to: &flutter, now: now, flutterRules: true)
-                    let dartRules = step["dartRules"].string!
-                    if byteComparable {
-                        let swift = DartJSON.encodeString(flutter.rulesSection())
-                        #expect(Array(swift.utf16) == Array(dartRules.utf16), "\(at) Flutter rule pass")
-                    }
-                    let dartCategories = try JSONParser.parse(dartRules).arrayValue!.map { row in
-                        [row.objectValue!["id"]!.stringValue!, row.objectValue!["category"]?.stringValue ?? "General"]
-                    }
-                    #expect(flutter.rules.map { [$0.id, $0.category] } == dartCategories, "\(at) Flutter rule pass categories")
-                    #expect(DartJSON.encode(data.rulesSection()) != DartJSON.encode(flutter.rulesSection()), "\(at) D6 differs")
-                }
-
                 for section in step["sections"].keys { expected[section] = step["sections"][section].string! }
                 if byteComparable {
                     for (section, json) in expected {
@@ -192,7 +174,6 @@ struct CategoryParityTests {
                 }
             }
         }
-        #expect(d6Steps >= 6, "the fixtures exercise D6")
         #expect(cascades >= 20, "the fixtures exercise the cascade")
     }
 

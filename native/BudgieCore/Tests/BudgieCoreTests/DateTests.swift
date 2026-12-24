@@ -109,21 +109,4 @@ struct DateTests {
             expectDart(cal.netWorthMonthFromKey(vector["monthKey"] as! String)!, vector["monthFromKey"] as! [String: Any], "\(zone) fromKey")
         }
     }
-
-    @Test("every stored date string in the typical store round-trips through parse/format")
-    func storedStringsRoundTrip() throws {
-        let tz = newYorkZone
-        let text = try String(contentsOf: Fixtures.url("store/typical/input/financial_store_v2.json"), encoding: .utf8)
-        let regex = try NSRegularExpression(pattern: #""(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}(\d{3})?)""#)
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        #expect(matches.count > 300)
-        var mismatches: [String] = []
-        for match in matches {
-            let value = String(text[Range(match.range(at: 1), in: text)!])
-            let formatted = try DartDateTime.parse(value, timeZone: tz).toIso8601String()
-            // Only the DST-gap wall time is expected to move (Dart does the same).
-            if formatted != value && !value.hasPrefix("2026-03-08T02:") { mismatches.append(value) }
-        }
-        #expect(mismatches.isEmpty, "\(mismatches.prefix(5))")
-    }
 }

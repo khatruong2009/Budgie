@@ -39,6 +39,9 @@ struct GoalFormDialog: View {
     @State private var savedError: String?
     @State private var showingDatePicker = false
     @State private var picks = 0
+    @State private var focusRequest: FieldFocus?
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     /// The edit's prefills, which stand for the stored amounts exactly.
     private let targetPrefill: String
     private let savedPrefill: String
@@ -63,14 +66,24 @@ struct GoalFormDialog: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            DialogTitle(text: goal == nil ? "Add savings goal" : "Edit savings goal")
-            DialogScroll { fields }
-                .padding(.top, 20)
-            DialogButtons(
-                cancelId: "goals.form.cancel", submitTitle: goal == nil ? "Add" : "Update", submitId: "goals.form.submit",
-                symbol: goal == nil ? "plus" : "checkmark", cancel: onCancel, submit: submit)
+        Group {
+            if textSize >= .xxLarge || verticalSize == .compact {
+                DialogScroll {
+                    VStack(spacing: 12) {
+                        title
+                        fields
+                        buttons
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    title
+                    DialogScroll { fields }.padding(.top, 20)
+                    buttons
+                }
+            }
         }
+        .validationFocus(focusRequest)
         .disabled(busy)
         .sheet(isPresented: $showingDatePicker) {
             DayPickerSheet(initial: resolvedDate, earliest: range.earliest, latest: range.latest, calendar: model.calendar) {
@@ -79,6 +92,17 @@ struct GoalFormDialog: View {
             }
         }
         .sensoryFeedback(.selection, trigger: picks)
+        .protectAmounts(formatter.hideBalances && goal != nil, cancel: onCancel)
+    }
+
+    private var title: some View {
+        DialogTitle(text: goal == nil ? "Add savings goal" : "Edit savings goal")
+    }
+
+    private var buttons: some View {
+        DialogButtons(
+            cancelId: "goals.form.cancel", submitTitle: goal == nil ? "Add" : "Update", submitId: "goals.form.submit",
+            symbol: goal == nil ? "plus" : "checkmark", cancel: onCancel, submit: submit)
     }
 
     private var fields: some View {
@@ -132,6 +156,7 @@ struct GoalFormDialog: View {
         targetError = target.map { $0 > 0 && $0.isFinite } == true ? nil : "Enter a target greater than 0"
         savedError = goal == nil || saved.map { $0 >= 0 && $0.isFinite } == true ? nil : "Enter 0 or more"
         if let error = nameError ?? targetError ?? savedError {
+            focusRequest = FieldFocus(nameError != nil ? "Goal name" : targetError != nil ? "Target amount" : "Saved so far")
             AccessibilityNotification.Announcement(error).post()
             return
         }

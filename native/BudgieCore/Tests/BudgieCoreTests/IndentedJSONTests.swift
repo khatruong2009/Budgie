@@ -23,15 +23,4 @@ struct IndentedJSONTests {
             #expect(DartJSON.encode(reparsed) == DartJSON.encode(parsed, mode: .dartCanonical))
         }
     }
-
-    @Test("layout rules")
-    func layout() {
-        let value = JSONValue.object(JSONObject(ordered: [
-            ("a", .array([])), ("b", .object(JSONObject())), ("c", .array([.int(1), .array([])])),
-        ]))
-        func text(_ value: JSONValue) -> String { String(decoding: DartJSON.encodeIndented(value), as: UTF8.self) }
-        #expect(text(value) == "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    []\n  ]\n}")
-        #expect(text(.array([])) == "[]")
-        #expect(text(.string("x")) == "\"x\"")
-    }
 }

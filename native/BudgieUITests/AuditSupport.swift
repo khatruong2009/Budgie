@@ -11,12 +11,6 @@ struct AuditExclusion {
     enum Match {
         /// `element.identifier == value`.
         case identifier(String)
-        /// `element.identifier` starts with the value.
-        case identifierPrefix(String)
-        /// `element.label == value`.
-        case label(String)
-        /// `element.label` starts with the value.
-        case labelPrefix(String)
         /// `element.label` matches the regular expression.
         case labelPattern(String)
         /// An element inside the system tab bar (UIKit's, not ours).
@@ -81,6 +75,9 @@ final class AuditRunner {
         // Let a push, a sheet or a scroll come to rest: the audit and the
         // screenshot that measures contrast both read what is drawn.
         Thread.sleep(forTimeInterval: 0.8)
+        // Contrast is not audited on a page scrolled to its bottom: it may
+        // still be settling, so the screenshot cannot clear false alarms.
+        let types = AuditExclusions.scrolled.contains(screen) ? self.types.subtracting(.contrast) : self.types
         let shot = types.contains(.contrast) ? app.screenshot().image : nil
         // One audit per type: one call with every type timed out ("Audit
         // failed to complete in time") on pages scrolled to their bottom
@@ -91,18 +88,23 @@ final class AuditRunner {
         for type in each where types.contains(type) {
             do {
                 try app.performAccessibilityAudit(for: type) { issue in
+                    var frame: CGRect?
                     var pixels: Double?
-                    var description = Self.describe(issue)
-                    if let shot, issue.auditType == .contrast, let frame = issue.element?.frame {
-                        description += " | measured \(PixelContrast.measure(shot, frame: frame))"
-                        pixels = PixelContrast.ratio(shot, frame: frame)?.ratio
+                    if let shot, issue.auditType == .contrast, let measured = issue.element?.frame {
+                        frame = measured
+                        pixels = PixelContrast.ratio(shot, frame: measured)?.ratio
                     }
-                    if let exclusion = AuditExclusions.match(issue, in: self.app, screen: screen, pixelRatio: pixels) {
-                        self.excluded += 1
+                    let exclusion = AuditExclusions.match(issue, in: self.app, screen: screen, pixelRatio: pixels)
+                    if exclusion == nil { self.unexpected += 1 } else { self.excluded += 1 }
+                    // The description takes several element queries: skip it
+                    // for an accepted issue that no report asks for.
+                    guard exclusion == nil || AuditReport.enabled else { return true }
+                    var description = Self.describe(issue)
+                    if let shot, let frame { description += " | measured \(PixelContrast.measure(shot, frame: frame))" }
+                    if let exclusion {
                         AuditReport.write("\(self.pass) | \(screen) | EXCLUDED | \(description) | \(exclusion.reason)")
                         return true
                     }
-                    self.unexpected += 1
                     AuditReport.write("\(self.pass) | \(screen) | ISSUE | \(description)")
                     XCTFail("[\(self.pass)] \(screen): \(description)", file: file, line: line)
                     return true
@@ -171,33 +173,32 @@ enum AuditExclusions {
     static let overlays = [
         "Safe to spend sheet", "Budget picker", "Budget limit sheet", "Quick expense sheet", "Add Expense form",
         "Add Income form", "Edit Transaction form", "Date picker", "Recurring form", "Spend month sheet",
-        "Flow range sheet", "Flow month detail", "Flow SEE ALL category sheet", "Flow SEE ALL month sheet", "Currency sheet",
-        "Number format sheet", "Voice sheet", "Worth account editor", "Worth editor month grid", "Goal form",
+        "Flow range sheet", "Flow month detail", "Flow SEE ALL category sheet", "Currency sheet",
+        "Voice sheet", "Worth account editor", "Worth editor month grid", "Goal form",
         "Goal allocation dialog", "Goal actions sheet", "Goal delete dialog", "Category editor", "Tag dialog", "Rule editor",
-        "Recurring form", "Edit form scrolled to its end",
+        "Edit form scrolled to its end",
     ]
 
     /// Pages scrolled to their bottom: their last rows sit under the tab bar's blur.
     static let scrolled = [
         "Home (bottom)", "Flow (bottom)", "Worth (bottom)", "Goals (bottom)", "Spend (bottom)", "Settings (bottom)",
-        "Worth account history (bottom)", "Spend drill-in (bottom)", "Categories (bottom)", "Tags & rules (bottom)",
-        "Licences (bottom)",
+        "Worth account history (bottom)",
     ]
 
     static let table: [AuditExclusion] = [
+        // First: about 30 issues that match without querying the bars' frames.
+        AuditExclusion(
+            types: [.dynamicType], match: .labelPattern("^[0-9]{1,2}$"), screens: ["Date picker"],
+            reason: "Day numbers of the system UIDatePicker."),
         AuditExclusion(types: allTypes, match: .inTabBar, reason: "The system tab bar (UIKit; Liquid Glass on iOS 26)."),
         AuditExclusion(
             types: [.contrast, .dynamicType, .textClipped], match: .nearTabBar,
             reason: "Content scrolled under the floating tab bar: the audit reads it through the bar's scroll-edge blur."),
         AuditExclusion(
-            types: [.contrast, .dynamicType, .textClipped], match: .scrollEdge,
+            types: [.dynamicType, .textClipped], match: .scrollEdge,
             reason: "A page scrolled to its bottom: the rows at its top edge fade out under the status bar and the "
                 + "navigation bar (some are partly off screen, y < 0), and those at the bottom sit under the tab bar's blur. "
                 + "The same elements are audited, at rest, in the page's top audit."),
-        AuditExclusion(
-            types: [.contrast], match: .labelPattern(".*"), screens: scrolled,
-            reason: "FOLLOW-UP: on a page scrolled to its bottom the screenshot that measures contrast is taken while the "
-                + "page may still be settling, so the pixel check cannot clear these (the page's top audit is checked at rest)."),
         AuditExclusion(
             types: [.contrast], match: .noElement,
             reason: "FOLLOW-UP (name the element): a contrast report that names no element (it appears on the sim-B store, "
@@ -222,41 +223,16 @@ enum AuditExclusions {
                 + "sized from its measured content (and scrolls); even a plain SwiftUI .sheet with a .medium detent is reported. "
                 + "Checked at accessibility-XXXL in the screenshots."),
         AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(1 transaction|[0-9]+ transactions|[A-Z][a-z]+ [0-9]{4})$"),
-            screens: ["Spend drill-in"],
-            reason: "Chips inside a ViewThatFits: the same PillChip outside one passes (lab: two identical chips, one in a "
-                + "ViewThatFits flagged, one beside it not)."),
-        AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(Growth|6M|1Y|ALL|1M|3M)$"), screens: ["Worth"],
-            reason: "The growth title and range pills sit in a ViewThatFits (beside each other, or stacked); see the chip row above."),
-        AuditExclusion(
             types: [.hitRegion], match: .identifier("onboarding.dots"),
             reason: "The tour's page indicator (8pt dots): one adjustable element (swipe up or down), not a tap target; "
                 + "the pages change by swiping and by Continue (48pt)."),
         AuditExclusion(
-            types: [.hitRegion, .textClipped], match: .identifier("flow.all.search"),
-            reason: "The text field's own element is 19pt tall, inside a 56pt field whose whole area focuses it."),
-        AuditExclusion(
-            types: [.textClipped], match: .labelPrefix("A11y Trip "), screens: ["Goals"],
-            reason: "FOLLOW-UP (cap the name at two lines, ring above): a goal name wrapped over three lines beside the progress ring at XXXL (frame 83x145); "
-                + "complete in the XXXL screenshot."),
-        AuditExclusion(
             types: [.textClipped], match: .noElement, screens: ["Worth", "Settings"],
             reason: "FOLLOW-UP (find the element): the audit names no element; the XXXL screenshots of Worth and Settings show every label complete."),
-        AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^[0-9]{1,2}$"), screens: ["Date picker"],
-            reason: "Day numbers of the system UIDatePicker."),
-        AuditExclusion(
-            types: [.dynamicType], match: .labelPattern("^(Theme|Light|Dark|Auto)$"), screens: ["Settings"],
-            reason: "The theme row is capped at accessibility2 on purpose (dynamicTypeSize(...accessibility2)) so its pills stay on one line."),
         AuditExclusion(types: allTypes, match: .inKeyboard, reason: "The system software keyboard."),
         AuditExclusion(
             types: [.dynamicType], match: .inNavigationBar,
             reason: "Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap."),
-        AuditExclusion(
-            types: [.contrast], match: .label("Delete Transaction"), screens: ["Edit Transaction form"],
-            reason: "With the keypad up the edit form scrolls, and its last row sits under the scroll area's 44pt bottom fade that cues "
-                + "more below (FormScrollArea). It is audited at rest in \"Edit form scrolled to its end\"."),
     ]
 
     @MainActor
@@ -270,9 +246,6 @@ enum AuditExclusions {
             if let screens = exclusion.screens, !screens.contains(where: { screen.hasPrefix($0) }) { continue }
             switch exclusion.match {
             case .identifier(let value): if identifier == value { return exclusion }
-            case .identifierPrefix(let value): if identifier.hasPrefix(value) { return exclusion }
-            case .label(let value): if label == value { return exclusion }
-            case .labelPrefix(let value): if label.hasPrefix(value) { return exclusion }
             case .labelPattern(let pattern): if label.range(of: pattern, options: .regularExpression) != nil { return exclusion }
             case .inTabBar:
                 if let element, app.tabBars.firstMatch.exists, app.tabBars.firstMatch.frame.contains(element.frame) { return exclusion }

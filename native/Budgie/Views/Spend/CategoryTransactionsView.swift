@@ -33,36 +33,39 @@ struct CategoryTransactionsView: View {
         // Folded in row order (:46-49).
         let total = MonthListCopy.drillInTotal(rows, formatter: formatter)
 
-        VStack(alignment: .leading, spacing: 0) {
-            SummaryCard(
-                total: total, month: drillIn.month, count: rows.count, color: color, symbol: symbol)
-                .padding(.horizontal, Metrics.pageHorizontal)
-                .padding(.top, 12)
-                .budgieContentColumn()
-            if rows.isEmpty {
-                EmptyStateView(
-                    kind: .noData, symbol: "list.bullet.rectangle", title: MonthListCopy.emptyMonthTitle,
-                    message: MonthListCopy.drillInEmptyMessage(month: drillIn.month))
-                    .frame(maxHeight: .infinity)
-            } else {
-                Text("TRANSACTIONS")
-                    .textStyle(.eyebrow)
-                    .foregroundStyle(BudgieColor.textTertiary)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(EdgeInsets(top: 28, leading: 24, bottom: 0, trailing: 24))
-                    .budgieContentColumn()
-                ScrollView {
-                    // One card, as SEE ALL's day cards.
+        // Let the summary scroll away. Pinning it above the list can
+        // compress the total and leave no room for the first transaction.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                SummaryCard(
+                    total: total, month: drillIn.month, count: rows.count, color: color, symbol: symbol)
+                    .padding(.horizontal, Metrics.pageHorizontal)
+                    .padding(.top, 12)
+                if rows.isEmpty {
+                    EmptyStateView(
+                        kind: .noData, symbol: "list.bullet.rectangle", title: MonthListCopy.emptyMonthTitle,
+                        message: MonthListCopy.drillInEmptyMessage(month: drillIn.month))
+                } else {
+                    Text("TRANSACTIONS")
+                        .textStyle(.eyebrow)
+                        .allowsTightening(true)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(BudgieColor.textTertiary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(EdgeInsets(top: 28, leading: 24, bottom: 0, trailing: 24))
                     DeletableRowsCard(rows: rows, pendingDelete: $pendingDelete) { row in
                         ExpenseRow(record: row.record, color: color, symbol: symbol, formatter: formatter) {
                             rowTaps += 1
                             editing = row.record
                         }
                     }
-                    .padding(EdgeInsets(top: 12, leading: Metrics.pageHorizontal, bottom: Metrics.pageHorizontal, trailing: Metrics.pageHorizontal))
-                    .budgieContentColumn()
+                    .padding(.horizontal, Metrics.pageHorizontal)
+                    .padding(.top, 12)
                 }
             }
+            .padding(.bottom, Metrics.pageHorizontal)
+            .budgieContentColumn()
         }
         .budgiePageBackground()
         .budgiePushedTitle(category, singleLine: true)
@@ -106,6 +109,7 @@ private struct SummaryCard: View {
     let count: Int
     let color: Color
     let symbol: String
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let (monthText, countText) = MonthListCopy.drillInPills(month: month, count: count)
@@ -119,16 +123,19 @@ private struct SummaryCard: View {
                         .textStyle(.heroSmall)
                         .foregroundStyle(BudgieColor.textPrimary)
                         .lineLimit(1)
+                        .allowsTightening(true)
                         .minimumScaleFactor(0.3)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 10)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Metrics.spacingS) { pills(monthText, countText) }
-                        VStack(alignment: .leading, spacing: Metrics.spacingS) { pills(monthText, countText) }
+                    RowOrColumn(rowSpacing: Metrics.spacingS, columnSpacing: Metrics.spacingS) {
+                        pills(monthText, countText)
                     }
                     .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                IconTile(symbol: symbol, color: color, size: 56, radius: 18, iconSize: 28)
+                if !textSize.isAccessibilitySize {
+                    IconTile(symbol: symbol, color: color, size: 56, radius: 18, iconSize: 28)
+                }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -158,7 +165,7 @@ private struct ExpenseRow: View {
         let amount = formatter.format(record.amount)
         Button(action: onTap) {
             TransactionRowLayout(
-                textMinWidth: 56, plainSubtitleAndAmount: true,
+                titleLines: nil,
                 title: record.description, isRecurring: record.isRecurring,
                 subtitle: DartDateFormat.MMMd(record.date), amount: amount, amountColor: BudgieColor.textPrimary
             ) {

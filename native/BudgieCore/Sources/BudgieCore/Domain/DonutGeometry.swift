@@ -41,7 +41,6 @@ public struct DonutGeometry: Sendable, Equatable {
         public let lineWidth: Double
 
         public var endAngle: Double { startAngle + sweepAngle }
-        public var outerRadius: Double { radius + lineWidth / 2 }
     }
 
     /// What a tap does to the selection (`_handleTapUp`, :124-139).

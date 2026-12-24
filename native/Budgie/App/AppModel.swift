@@ -61,6 +61,7 @@ final class AppModel {
     private(set) var showsOnboarding = false
     var themeMode: ThemeMode = .system
     private(set) var hasUnsavedChanges = false
+    @ObservationIgnored private var widgetWritesInFlight = 0
     private(set) var lastSaveError: String?
     /// Everything derived from the ledger, rebuilt off the main thread once
     /// per change of the transactions. Views read this, never re-scan rows.
@@ -68,13 +69,12 @@ final class AppModel {
     /// Bumped whenever `ledger` is replaced; views observe this.
     private(set) var ledgerRevision = 0
     private var ledgerTask: Task<Void, Never>?
-    /// The month Home, Flow and Insights show (Flutter
-    /// `TransactionModel.selectedMonth`): shared, starts at the current
-    /// month, not persisted.
-    private(set) var selectedMonth: DartDateTime = {
-        let calendar = DartCalendar(timeZone: .autoupdatingCurrent)
-        return calendar.month(of: calendar.now())
-    }()
+    /// Home and Spend set the reporting month. Flow and Insights read it.
+    /// Ledger search and Worth snapshots deliberately have their own dates.
+    private(set) var selectedMonth: DartDateTime
+    /// Observed separately because the estimate's cutoff also advances
+    /// on a day change within the same reporting month.
+    private(set) var reportingDay: DartDateTime
 
     let calendar = DartCalendar(timeZone: .autoupdatingCurrent)
     private let protectedData: ProtectedDataMonitor
@@ -135,6 +135,10 @@ final class AppModel {
     /// directory and a preferences suite, so a full bootstrap runs without
     /// touching the host app's data (widget values included).
     init(applicationSupport: URL? = nil, preferences: UserDefaultsPreferences? = nil) {
+        let clock = DartCalendar(timeZone: .autoupdatingCurrent)
+        let instant = clock.now()
+        selectedMonth = clock.month(of: instant)
+        reportingDay = clock.startOfDay(instant)
         syncsWidget = applicationSupport == nil
         protectedData = ProtectedDataMonitor()
         let preferences = preferences ?? UserDefaultsPreferences(domainName: AppIdentifiers.bundleID)
@@ -156,6 +160,33 @@ final class AppModel {
     func selectMonth(_ month: DartDateTime) {
         selectedMonth = calendar.month(of: month)
         refreshInsights()
+    }
+
+    /// Follow a month change only while viewing the current period.
+    func refreshReportingMonth(at instant: DartDateTime) {
+        let day = calendar.startOfDay(instant)
+        guard day != reportingDay else { return }
+        let previous = calendar.month(of: reportingDay)
+        reportingDay = day
+        let current = calendar.month(of: instant)
+        if previous != current && selectedMonth == previous { selectMonth(current) }
+        else { refreshInsights() }
+        if previous != current { syncWidget() }
+    }
+
+    /// An empty month, a ledger rebuild and a failed read are different
+    /// from a verified store with no entries. Include unreadable rows in
+    /// the check so that an upgrader never sees a misleading start screen.
+    var needsFirstEntry: Bool {
+        phase == .ready && !isRestoring && !hasUnsavedChanges && data?.transactionRows.isEmpty == true
+            && ledger.newestFirst.isEmpty
+    }
+
+    var reportingMonths: [DartDateTime] {
+        let current = calendar.month(of: now)
+        var months = ledger.availableMonths
+        for month in [current, selectedMonth] where !months.contains(month) { months.append(month) }
+        return months.sorted(by: >)
     }
 
     func newID() -> String { Self.makeID() }
@@ -400,9 +431,18 @@ final class AppModel {
     /// `persist` for sections already serialised (off the main thread).
     func persist(prepared payload: [(String, JSONValue)]) async -> Bool {
         guard !isRestoring else { return holdDuringRestore(payload.map(\.0)) }
+        // Settings also affect the widget. Include a flagged section that
+        // this write is retrying, and never publish a later, unverified edit.
+        let widgetSections: Set<String> = [Section.transactions, Section.appSettings]
+        let affectsWidget = !widgetSections.isDisjoint(with: tracker.unsavedSections)
+            || payload.contains { widgetSections.contains($0.0) }
+        if affectsWidget { widgetWritesInFlight += 1 }
         let saved = await tracker.persist(payload, serialize: serialize)
         syncSaveState()
-        if saved && payload.contains(where: { $0.0 == Section.transactions }) { syncWidget() }
+        if affectsWidget {
+            widgetWritesInFlight -= 1
+            if saved { syncWidget() }
+        }
         return saved
     }
 
@@ -460,12 +500,11 @@ final class AppModel {
     /// `_syncWidgetCashFlow`: current month's cash flow into the App Group,
     /// with the Hide balances flag the widget masks it by.
     func syncWidget() {
-        guard syncsWidget, let data, protectedData.isProtectedDataAvailable else { return }
+        guard syncsWidget, let data, protectedData.isProtectedDataAvailable,
+              widgetWritesInFlight == 0, tracker.unsavedSections.isDisjoint(with: [Section.transactions, Section.appSettings]),
+              let defaults = UserDefaults(suiteName: AppIdentifiers.appGroup) else { return }
         let value = data.widgetCashFlow(now: now)
-        let defaults = UserDefaults(suiteName: AppIdentifiers.appGroup)
-        defaults?.set(value.amount, forKey: WidgetShared.cashFlowKey)
-        defaults?.set(value.month, forKey: WidgetShared.cashFlowMonthKey)
-        defaults?.set(data.appSettings.hideBalances, forKey: WidgetShared.hideBalancesKey)
+        WidgetShared.write(amount: value.amount, month: value.month, formatter: moneyFormatter, to: defaults)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -529,6 +568,12 @@ final class AppModel {
     // MARK: - Toasts
 
     func showToast(_ toast: Toast) { self.toast = toast }
+
+    /// A receipt belongs to the surface the user just returned to. Preserve
+    /// errors, retry actions and off-month notices during navigation.
+    func dismissReceipt() {
+        if toast?.isReceipt == true { toast = nil }
+    }
 
     /// Dismisses `id` if it is still the one showing.
     func dismissToast(_ id: UUID) {

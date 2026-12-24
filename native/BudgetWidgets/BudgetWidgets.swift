@@ -3,21 +3,9 @@ import WidgetKit
 
 /// Reads the cash flow value the app writes to the shared app group.
 enum CashFlowStore {
-  /// Returns nil when the app has never written data (fresh install).
-  /// Returns 0 when the stored value belongs to a previous month.
-  static func read(for date: Date = Date()) -> Double? {
-    guard let defaults = UserDefaults(suiteName: WidgetShared.appGroup),
-      defaults.object(forKey: WidgetShared.cashFlowKey) != nil,
-      let storedMonth = defaults.string(forKey: WidgetShared.cashFlowMonthKey)
-    else { return nil }
-    guard storedMonth == monthKey(for: date) else { return 0 }
-    return defaults.double(forKey: WidgetShared.cashFlowKey)
-  }
-
-  /// The app's Hide balances setting (D12), written by the Swift app only;
-  /// false when absent.
-  static func hidesBalances() -> Bool {
-    UserDefaults(suiteName: WidgetShared.appGroup)?.bool(forKey: WidgetShared.hideBalancesKey) ?? false
+  static func read(for date: Date) -> WidgetShared.Balance? {
+    guard let defaults = UserDefaults(suiteName: WidgetShared.appGroup) else { return nil }
+    return WidgetShared.balance(in: defaults, month: monthKey(for: date))
   }
 
   /// Always Gregorian: the key must match what the Dart side writes from
@@ -65,13 +53,9 @@ struct WidgetPalette {
 
 /// Logo + cash flow strip shown at the top of the Quick Add widget.
 struct BudgieWidgetHeader: View {
-  let cashFlow: Double?
-  var hidesBalances = false
+  let cashFlow: WidgetShared.Balance?
 
   @Environment(\.colorScheme) private var colorScheme
-
-  /// MoneyFormatter's masked amount.
-  static let hiddenAmount = "\u{2022}\u{2022}\u{2022}\u{2022}"
 
   private var palette: WidgetPalette { WidgetPalette(colorScheme: colorScheme) }
 
@@ -84,7 +68,7 @@ struct BudgieWidgetHeader: View {
         .accessibilityHidden(true)
       Spacer(minLength: 4)
       if let amount = cashFlow {
-        WidgetCashFlowText(amount: amount, hidesBalances: hidesBalances)
+        WidgetCashFlowText(balance: amount)
       } else {
         Text("Budgie")
           .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -93,36 +77,29 @@ struct BudgieWidgetHeader: View {
     }
   }
 
-  static func formattedAmount(_ amount: Double) -> String {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .currency
-    formatter.locale = Locale(identifier: "en_US")
-    formatter.maximumFractionDigits = 0
-    return formatter.string(from: NSNumber(value: amount)) ?? "$0"
-  }
 }
 
 /// The month's cash flow in whole units, or bullets when balances are hidden.
 struct WidgetCashFlowText: View {
-  let amount: Double
-  let hidesBalances: Bool
+  let balance: WidgetShared.Balance
 
   @Environment(\.colorScheme) private var colorScheme
 
   private var palette: WidgetPalette { WidgetPalette(colorScheme: colorScheme) }
 
   var body: some View {
-    if hidesBalances {
+    if balance.hidden {
       // Neutral colour: income/danger would still tell the sign.
-      Text(BudgieWidgetHeader.hiddenAmount)
+      Text(balance.text)
         .font(.system(size: 13, weight: .semibold, design: .monospaced))
         .foregroundColor(palette.textSecondary)
         .lineLimit(1)
         .accessibilityLabel("Balance hidden")
     } else {
-      Text(BudgieWidgetHeader.formattedAmount(amount))
+      Text(balance.text)
+        .privacySensitive()
         .font(.system(size: 13, weight: .semibold, design: .monospaced))
-        .foregroundColor(amount < 0 ? palette.danger : palette.income)
+        .foregroundColor(balance.isNegative ? palette.danger : palette.income)
         .lineLimit(1)
         .minimumScaleFactor(0.6)
     }
@@ -132,13 +109,12 @@ struct WidgetCashFlowText: View {
 /// Shared by both widgets: the month's cash flow and the Hide balances flag.
 struct BudgetWidgetEntry: TimelineEntry {
   let date: Date
-  let cashFlow: Double?
-  let hidesBalances: Bool
+  let cashFlow: WidgetShared.Balance?
 }
 
 struct BudgetWidgetProvider: TimelineProvider {
   private func entry(_ date: Date = Date()) -> BudgetWidgetEntry {
-    BudgetWidgetEntry(date: date, cashFlow: CashFlowStore.read(for: date), hidesBalances: CashFlowStore.hidesBalances())
+    BudgetWidgetEntry(date: date, cashFlow: CashFlowStore.read(for: date))
   }
 
   func placeholder(in context: Context) -> BudgetWidgetEntry { entry() }
@@ -163,7 +139,7 @@ struct BudgetQuickActionsEntryView: View {
 
   var body: some View {
     VStack(spacing: 8) {
-      BudgieWidgetHeader(cashFlow: entry.cashFlow, hidesBalances: entry.hidesBalances)
+      BudgieWidgetHeader(cashFlow: entry.cashFlow)
       actionButton(
         title: "Income", symbol: "plus", color: palette.incomeFixed, destination: incomeURL)
       actionButton(
@@ -218,18 +194,7 @@ struct BudgetVoiceAddEntryView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .top, spacing: 0) {
-        Image(systemName: "mic.fill")
-          .font(.system(size: 24))
-          .foregroundColor(palette.onAccent)
-          .frame(width: 52, height: 52)
-          .background(Circle().fill(palette.accent))
-          .accessibilityHidden(true)
-        Spacer(minLength: 4)
-        if let amount = entry.cashFlow {
-          WidgetCashFlowText(amount: amount, hidesBalances: entry.hidesBalances)
-        }
-      }
+      header
       Spacer(minLength: 0)
       Text("Speak a transaction")
         .font(.system(size: 15, weight: .bold))
@@ -242,6 +207,35 @@ struct BudgetVoiceAddEntryView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .widgetBackground(palette.background)
+  }
+
+  @ViewBuilder private var header: some View {
+    if let amount = entry.cashFlow {
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .top, spacing: 0) {
+          microphone(size: 52)
+          Spacer(minLength: 4)
+          WidgetCashFlowText(balance: amount).fixedSize()
+        }
+        // Reserve the full width for long currency strings without
+        // displacing the two-line action below the header.
+        VStack(alignment: .leading, spacing: 4) {
+          WidgetCashFlowText(balance: amount)
+          microphone(size: 34)
+        }
+      }
+    } else {
+      microphone(size: 52)
+    }
+  }
+
+  private func microphone(size: CGFloat) -> some View {
+    Image(systemName: "mic.fill")
+      .font(.system(size: size * 24 / 52))
+      .foregroundColor(palette.onAccent)
+      .frame(width: size, height: size)
+      .background(Circle().fill(palette.accent))
+      .accessibilityHidden(true)
   }
 }
 

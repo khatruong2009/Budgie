@@ -36,11 +36,9 @@ struct WorthView: View {
                 .accessibilityHidden(true)
         }
         .toolbar(.hidden, for: .navigationBar)
-        .floatingActionInset(visible: model.data != nil) {
-            // The populated page passes the active tab's type; the empty
-            // state leaves it unset (asset), as Flutter.
+        .floatingActionInset(visible: model.hasNetWorthEntries) {
             GlowFab(label: "Add account") {
-                openEditor(entry: nil, type: model.hasNetWorthEntries && !isAssetsTab ? .liability : .asset)
+                openEditor(entry: nil, type: isAssetsTab ? .asset : .liability)
             }
             .accessibilityIdentifier("worth.add")
         }
@@ -64,7 +62,7 @@ struct WorthView: View {
                     symbol: "chart.line.uptrend.xyaxis",
                     title: "No net worth accounts yet",
                     message: "Create your first asset or liability to start tracking net worth over time.",
-                    actionTitle: "Add account", actionIdentifier: "worth.empty.add",
+                    actionTitle: "Add account", actionIdentifier: "worth.add",
                     horizontalInset: 0
                 ) {
                     openEditor(entry: nil, type: .asset)
@@ -109,7 +107,7 @@ struct WorthView: View {
                     .padding(.horizontal, Metrics.pageHorizontal)
                     .padding(.top, Metrics.spacingL)
                 WorthAccountsList(
-                    entries: entries, month: month, isAssetsTab: isAssetsTab, formatter: formatter,
+                    entries: entries, month: month, calendar: calendar, isAssetsTab: isAssetsTab, formatter: formatter,
                     rowStats: { $0.rowStats(forMonth: month, categoryTotal: total, calendar: calendar) },
                     onViewHistory: { historyEntryID = $0.id },
                     onEdit: { openEditor(entry: $0, type: $0.type) },
@@ -180,7 +178,9 @@ struct WorthHero: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 10)
+            .contentShape(.accessibility, Rectangle())
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(NetWorthText.heroAccessibilityLabel(netWorth: netWorth, formatter: formatter))
             .accessibilityIdentifier("worth.hero")
             if let change {
@@ -232,6 +232,7 @@ struct WorthSplitCard: View {
     let liabilities: Double
     let formatter: MoneyFormatter
 
+    @Environment(\.dynamicTypeSize) private var textSize
     private static let amountText = TextSpec(face: .monoSemiBold, size: 17, height: 1.25, tabular: true, relativeTo: .body)
 
     var body: some View {
@@ -239,9 +240,12 @@ struct WorthSplitCard: View {
         let liabilitiesText = formatter.formatSigned(liabilities, decimalDigits: 0)
         GlowCard {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 0) {
+                let layout = textSize >= .xxLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+                layout {
                     legend("Assets", assetsText, dot: BudgieColor.income, alignment: .leading)
-                    legend("Liabilities", liabilitiesText, dot: BudgieColor.danger, alignment: .trailing)
+                    legend("Liabilities", liabilitiesText, dot: BudgieColor.danger, alignment: textSize >= .xxLarge ? .leading : .trailing)
                 }
                 SplitGlowBar(
                     assetsFraction: NetWorthPresentation.splitFraction(assets: assets, liabilities: liabilities), height: 12
@@ -263,6 +267,7 @@ struct WorthSplitCard: View {
             Text(amount)
                 .textStyle(Self.amountText)
                 .foregroundStyle(BudgieColor.textPrimary)
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
         }
         .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
@@ -289,14 +294,13 @@ extension AccountEditorRequest {
 }
 
 extension View {
-    /// The "Delete account?" confirmation for `pending`: Cancel and a plain
-    /// Delete (Flutter's accent TextButton, not red) that runs `delete`.
+    /// Confirm before removing the account and its balance history.
     func deleteAccountAlert(
         pending: Binding<NetWorthEntryRecord?>, delete: @escaping (NetWorthEntryRecord) -> Void
     ) -> some View {
         alert("Delete account?", isPresented: Binding(isPresent: pending), presenting: pending.wrappedValue) { entry in
             Button("Cancel", role: .cancel) {}
-            Button("Delete") { delete(entry) }
+            Button("Delete", role: .destructive) { delete(entry) }
         } message: { entry in
             Text(NetWorthText.deleteAccountMessage(name: entry.name))
         }

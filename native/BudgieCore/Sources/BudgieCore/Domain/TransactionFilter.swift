@@ -2,7 +2,7 @@ import Foundation
 
 /// The Flow tab's SEE ALL page filters (Flutter `_TransactionsDetailPage`,
 /// history_page.dart:1248-2119). All conditions are ANDed over every
-/// transaction, newest first; the page's month pill does not filter.
+/// transaction, newest first. A native month pick sets both date bounds.
 public struct TransactionFilter: Equatable, Sendable {
     /// `_HistoryTransactionTypeFilter`; the raw value is Dart's `.name`.
     public enum Kind: String, CaseIterable, Sendable {
@@ -29,7 +29,7 @@ public struct TransactionFilter: Equatable, Sendable {
     public private(set) var from: DartDateTime?
     public private(set) var to: DartDateTime?
     /// Inclusive bounds on `amount`, whatever the type. The app reads its
-    /// fields with the locale-aware parse (D6); `parseAmount` is Flutter's.
+    /// fields with the locale-aware parse (D6).
     public var minAmount: Double?
     public var maxAmount: Double?
 
@@ -57,6 +57,12 @@ public struct TransactionFilter: Equatable, Sendable {
     public mutating func setTo(_ picked: DartDateTime) {
         to = picked
         if let from, Self.dayKey(from) > Self.dayKey(picked) { self.from = picked }
+    }
+
+    /// Clear both inclusive endpoints without changing the search or other criteria.
+    public mutating func clearDates() {
+        from = nil
+        to = nil
     }
 
     /// RESET (`_resetFilters`): clears every filter and the search text.
@@ -138,22 +144,6 @@ public struct TransactionFilter: Equatable, Sendable {
         return false
     }
 
-    // MARK: Amount fields
-
-    /// `_parseAmount` (`hp:1458-1462`): drop every ',', Dart `trim`, empty is
-    /// nil, then `double.tryParse` (optional sign, ".5", "5.", exponents;
-    /// hex and grouping are rejected). Non-finite results ("NaN",
-    /// "Infinity", "1e400") are nil here; Dart keeps them (PARITY_GAPS).
-    /// Kept for the parity tests: the app's Min / Max fields parse with the
-    /// money format's separators instead (D6).
-    // Test-only: checked against Fixtures/flow (amounts)
-    public static func parseAmount(_ text: String) -> Double? {
-        let normalized = DartString.trim(String(decoding: text.utf16.filter { $0 != 0x2C }, as: UTF16.self))
-        if normalized.isEmpty { return nil }
-        guard let value = DartDouble.tryParse(normalized), value.isFinite else { return nil }
-        return value
-    }
-
     // MARK: Pickers
 
     /// The date picker's initial day (`hp:1818-1820`).
@@ -165,11 +155,6 @@ public struct TransactionFilter: Equatable, Sendable {
     /// after `now`'s year (`hp:1824-1825`).
     public static func pickerRange(now: DartDateTime, calendar: DartCalendar) -> ClosedRange<DartDateTime> {
         calendar.date(2000)...calendar.date(now.year + 10, 12, 31)
-    }
-
-    /// The From/To buttons' value: "Any date" or `MMM d` (no year).
-    public static func dateButtonValue(_ d: DartDateTime?) -> String {
-        d.map(DartDateFormat.MMMd) ?? "Any date"
     }
 
     /// The Category button's value.
@@ -205,12 +190,6 @@ public struct TransactionFilter: Equatable, Sendable {
         public func incomeText(_ formatter: MoneyFormatter) -> String { "Income " + formatter.format(income) }
         /// 'Expenses $1,234.00'.
         public func expensesText(_ formatter: MoneyFormatter) -> String { "Expenses " + formatter.format(expenses) }
-        /// 'Net +$1.00' ('+' when above zero).
-        public func netText(_ formatter: MoneyFormatter) -> String {
-            "Net " + formatter.formatSigned(net, plusForPositive: true)
-        }
-        /// Net pill colour: income when true, else danger.
-        public var netIsPositive: Bool { net >= 0 }
     }
 
     /// `_buildFilteredSummary` (`hp:1403-1417`): income and expense amounts
@@ -248,10 +227,9 @@ public struct FilterPagination: Equatable, Sendable {
     /// changed signature resets the count to 50. A data change does not.
     public mutating func sync(_ filter: TransactionFilter) {
         let signature = filter.signature
-        if lastSignature != signature {
-            visibleCount = TransactionFilter.pageSize
-            lastSignature = signature
-        }
+        if let lastSignature, DartString.equal(lastSignature, signature) { return }
+        visibleCount = TransactionFilter.pageSize
+        lastSignature = signature
     }
 
     /// 'Load more transactions': 50 more.
@@ -265,9 +243,6 @@ public struct FilterPagination: Equatable, Sendable {
 }
 
 extension LedgerRow {
-    /// A Flow list row's subtitle (`hp:1108`): "{category} · {MMM d}".
-    public var flowSubtitle: String { "\(record.category) \u{00B7} \(DartDateFormat.MMMd(record.date))" }
-
     /// A Flow list row's amount (`hp:1077-1080`): income positive with '+',
     /// expense negated (a zero expense is -0.0, which prints "$0.00").
     public func flowAmountText(_ formatter: MoneyFormatter) -> String {

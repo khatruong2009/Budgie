@@ -15,6 +15,7 @@ struct AccountHistoryView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var pendingSnapshot: PendingSnapshot?
     @State private var pendingAccountDelete: NetWorthEntryRecord?
     @State private var editor: AccountEditorRequest?
@@ -44,7 +45,7 @@ struct AccountHistoryView: View {
             }
         }
         .budgiePageBackground()
-        .budgiePushedTitle(entry?.name ?? "", singleLine: true)
+        .budgiePushedTitle("History", singleLine: true)
         .toolbar {
             if let entry {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -70,10 +71,10 @@ struct AccountHistoryView: View {
         .budgieDialog(item: $editor, padding: 0) { request in
             AccountEditorDialog(request: request) { editor = nil }
         }
-        // Material AlertDialog: both actions plain (Delete is not red), no haptics.
+        // Removing one snapshot leaves the rest of this account intact.
         .alert("Delete balance update?", isPresented: Binding(isPresent: $pendingSnapshot), presenting: pendingSnapshot) { pending in
             Button("Cancel", role: .cancel) {}
-            Button("Delete") {
+            Button("Delete", role: .destructive) {
                 Task { await deleteSnapshot(pending.snapshot) }
             }
         } message: { pending in
@@ -89,11 +90,14 @@ struct AccountHistoryView: View {
         let history = NetWorthAccountHistory(history: model.netWorthEntryHistory(id: entryID), type: entry.type)
         let color = entry.type.tint
         let formatter = model.moneyFormatter
+        let stats = textSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Metrics.spacingS))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: Metrics.spacingS))
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                AccountHistoryHeroCard(type: entry.type, color: color, history: history, formatter: formatter)
-                HStack(alignment: .top, spacing: Metrics.spacingS) {
+                AccountHistoryHeroCard(name: entry.name, type: entry.type, color: color, history: history, formatter: formatter)
+                stats {
                     AccountHistoryStatCard(label: "CURRENT", value: formatter.formatCompact(history.latestAmount), color: color)
                         .accessibilityIdentifier("worth.history.stat.current")
                     AccountHistoryStatCard(
@@ -107,11 +111,10 @@ struct AccountHistoryView: View {
                 .padding(.top, Metrics.spacingM)
                 AccountTrendChart(name: entry.name, history: history.chart, color: color, formatter: formatter)
                     .padding(.top, Metrics.spacingM)
-                HStack(spacing: Metrics.spacingS) {
+                RowOrColumn(spreads: true) {
                     Text("Timeline")
                         .textStyle(.sectionHeader)
                         .foregroundStyle(BudgieColor.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                     Text(NetWorthText.entryCount(history.chart.count))
                         .textStyle(.rowSubtitle)

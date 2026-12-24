@@ -5,7 +5,7 @@ import SwiftUI
 /// card is tinted green and long-presses to its actions, as in Flutter; a tap
 /// does nothing.
 ///
-/// VoiceOver reads the texts and bar as one element with Add money, Edit
+/// VoiceOver reads the texts and bar as one element with Record savings, Edit
 /// goal and Delete goal actions; the two buttons stay separate elements.
 struct GoalCard: View {
     let goal: SavingsGoalRecord
@@ -50,7 +50,7 @@ struct GoalCard: View {
                     if complete {
                         Spacer(minLength: 0)
                     } else {
-                        PillButton(title: "Add money", symbol: "plus", filled: true, height: 44, action: onAddMoney)
+                        PillButton(title: "Record savings", symbol: "plus", filled: true, minHeight: 44, action: onAddMoney)
                             .accessibilityIdentifier("goals.card.addMoney")
                     }
                     GoalMoreButton(action: onMore)
@@ -71,9 +71,16 @@ struct GoalCard: View {
 
     private func summary(status: SavingsGoalStatus, color: Color) -> some View {
         let complete = status == .complete
-        let saved = formatter.format(goal.currentAmount, decimalDigits: 0)
-        let tail = complete ? " saved" : " of \(formatter.format(goal.targetAmount, decimalDigits: 0))"
-        let note = complete ? SavingsGoalText.fullyFunded(goal) : SavingsGoalText.pace(goal, now: now, calendar: calendar, formatter: formatter)
+        let saved = formatter.format(goal.currentAmount)
+        let tail = complete ? " saved" : " of \(formatter.format(goal.targetAmount))"
+        let note: String
+        if complete {
+            note = goal.completedAt.map { "Fully funded on \(DartDateFormat.yMMMd($0))" } ?? "Fully funded"
+        } else {
+            let date = DartDateFormat.yMMMd(goal.targetDate)
+            let suggested = formatter.format(goal.suggestedMonthlyContribution(now: now))
+            note = "Target \(date) · \(suggested)/mo " + (status == .behind ? "to catch up" : "to stay on pace")
+        }
         return VStack(alignment: .leading, spacing: 0) {
             // At accessibility sizes the chip sits under the name, which
             // then has the column's full width (beside the fixed-size chip
@@ -82,16 +89,15 @@ struct GoalCard: View {
                 Text(goal.name)
                     .textStyle(.goalTitle)
                     .foregroundStyle(BudgieColor.textPrimary)
-                    .singleLine()
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 PillChip(label: status.label, color: color, style: .badgeSmall)
                     .fixedSize()
             }
-            HStack(alignment: .firstTextBaseline, spacing: Metrics.spacingS) {
+            RowOrColumn(spreads: true) {
                 (Text(saved).font(Self.amountText.font()).foregroundStyle(BudgieColor.textPrimary)
                     + Text(tail).font(Self.amountTail.font()).foregroundStyle(BudgieColor.textSecondary))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if complete {
                     Image(systemName: "checkmark")
@@ -108,7 +114,7 @@ struct GoalCard: View {
             GlowProgressBar(value: complete ? 1 : goal.progress, height: 10, color: color)
                 .padding(.top, 10)
             Text(note)
-                .textStyle(.rowSubtitle)
+                .textStyle(.note)
                 .foregroundStyle(complete ? BudgieColor.income : BudgieColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
@@ -120,7 +126,7 @@ struct GoalCard: View {
             "\(goal.progressPercent) percent, \(saved)\(tail), "
                 + note.replacingOccurrences(of: " \u{00B7} ", with: ", "))
         .accessibilityIdentifier("goals.card")
-        .modifier(OptionalAccessibilityAction(name: "Add money", action: complete ? nil : onAddMoney))
+        .modifier(OptionalAccessibilityAction(name: "Record savings", action: complete ? nil : onAddMoney))
         .accessibilityAction(named: "Edit goal", onEdit)
         .accessibilityAction(named: "Delete goal", onDelete)
     }

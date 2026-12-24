@@ -124,9 +124,7 @@ struct WorthParityTests {
             #expect(change.map { NetWorthText.deltaPill(change: $0, previousNetWorth: netWorth - $0, formatter: formatter) } == m["deltaPill"].string,
                     "\(at) delta pill")
             #expect(data.hasNetWorthData(forMonth: month) == m["hasData"].bool, "\(at) hasData")
-            #expect(data.trackedNetWorthEntryCount(forMonth: month) == m["tracked"].int, "\(at) tracked")
             #expect(data.updatedNetWorthEntryCount(forMonth: month) == m["updated"].int, "\(at) updated")
-            #expect(data.staleNetWorthEntryCount(forMonth: month) == m["stale"].int, "\(at) stale")
             #expect(data.netWorthEntries(forMonth: month).map(\.id) == m["all"].array.map { $0.string! }, "\(at) order")
             for (key, type, total) in [("assetRows", NetWorthEntryType.asset, assets), ("liabilityRows", .liability, liabilities)] {
                 let entries = data.netWorthEntries(forMonth: month, type: type)
@@ -153,7 +151,6 @@ struct WorthParityTests {
             for (p, e) in zip(points, expected.array) {
                 #expect(p.date.toIso8601String() == e["date"].string, "\(label) \(name) date")
                 #expect(hex(p.assets) == e["assets"].string && hex(p.liabilities) == e["liabilities"].string, "\(label) \(name) sums")
-                #expect(p.assetCount == e["assetCount"].int && p.liabilityCount == e["liabilityCount"].int, "\(label) \(name) counts")
                 #expect(p.granularity.rawValue == e["granularity"].string, "\(label) \(name) granularity")
             }
         }
@@ -276,14 +273,12 @@ struct WorthParityTests {
             #expect(NetWorthText.emptyList(isAssetsTab: true, month: d) == c["emptyAssets"].string)
             #expect(NetWorthText.axisLabel(d) == c["axis"].string)
             let point = { (g: NetWorthHistoryPoint.Granularity) in
-                NetWorthHistoryPoint(date: d, assets: 0, liabilities: 0, assetCount: 0, liabilityCount: 0, granularity: g)
+                NetWorthHistoryPoint(date: d, assets: 0, liabilities: 0, granularity: g)
             }
             #expect(NetWorthText.hoverTitle(point(.month)) == c["hoverMonth"].string)
             #expect(NetWorthText.hoverTitle(point(.day)) == c["hoverDay"].string)
             #expect(NetWorthText.lastUpdate(d) == c["lastUpdate"].string)
             #expect(NetWorthText.trendAxisLabel(d) == c["trendAxis"].string)
-            let snapshot = NetWorthSnapshotRecord(recordedAt: d, amount: 1)
-            #expect(NetWorthText.trendRange([snapshot, snapshot]) == c["trendRange"].string)
             #expect(NetWorthText.deleteSnapshotMessage(recordedAt: d, name: "Brokerage") == c["deleteSnapshot"].string)
         }
     }

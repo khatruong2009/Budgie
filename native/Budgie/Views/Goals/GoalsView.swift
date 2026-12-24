@@ -50,7 +50,7 @@ struct GoalsView: View {
                     }
             }
         }
-        .floatingActionInset {
+        .floatingActionInset(visible: !goals.isEmpty) {
             GlowFab(label: "Add savings goal") { present(.add) }
                 .accessibilityIdentifier("goals.fab")
         }
@@ -73,7 +73,7 @@ struct GoalsView: View {
             symbol: "banknote",
             title: "No savings goals yet",
             message: "Create a goal, set a target date, and track progress as you set money aside.",
-            actionTitle: "Add goal", actionIdentifier: "goals.empty.add",
+            actionTitle: "Add goal", actionIdentifier: "goals.fab",
             horizontalInset: 0
         ) { present(.add) }
         .disabled(busy)

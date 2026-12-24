@@ -45,6 +45,10 @@ struct RuleEditorDialog: View {
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var focusRequest: FieldFocus?
     @State private var pattern: String
     @State private var type: TransactionType?
     @State private var matchType: MerchantMatchType
@@ -84,25 +88,32 @@ struct RuleEditorDialog: View {
         let categories = categoryNames(for: type)
         let selectedCategory = Self.resolvedCategory(category, in: categories)
         let canSubmit = !DartString.trim(pattern).isEmpty
+        let scrollActions = textSize >= .xxLarge || verticalSize == .compact
+        let title = DialogTitle(text: rule == nil ? "New merchant rule" : "Edit merchant rule")
+        let actions = DialogButtons(
+            cancelId: "rules.editor.cancel", submitTitle: rule == nil ? "Add" : "Save", submitId: "rules.editor.submit",
+            submitEnabled: canSubmit, top: scrollActions ? 0 : 24, cancel: onClose
+        ) { submit(category: selectedCategory) }
         VStack(spacing: 0) {
-            DialogTitle(text: rule == nil ? "New merchant rule" : "Edit merchant rule")
-            DialogScroll { fields(categories: categories, selectedCategory: selectedCategory) }
-                .scrollIndicatorsFlash(trigger: scrollFlash)
-                .modifier(MoreBelowFade())
-                .padding(.top, 20)
-            if let error {
-                Text(error)
-                    .textStyle(.caption)
-                    .foregroundStyle(BudgieColor.danger)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, Metrics.spacingM)
+            if !scrollActions { title }
+            DialogScroll {
+                VStack(spacing: Metrics.spacingM) {
+                    if scrollActions { title }
+                    fields(categories: categories, selectedCategory: selectedCategory)
+                    if scrollActions {
+                        saveError
+                        actions
+                    }
+                }
             }
-            DialogButtons(
-                cancelId: "rules.editor.cancel", submitTitle: rule == nil ? "Add" : "Save", submitId: "rules.editor.submit",
-                submitEnabled: canSubmit, cancel: onClose
-            ) { submit(category: selectedCategory) }
+            .scrollIndicatorsFlash(trigger: scrollFlash)
+            .padding(.top, scrollActions ? 0 : 20)
+            if !scrollActions {
+                if error != nil { saveError.padding(.top, Metrics.spacingM) }
+                actions
+            }
         }
+        .validationFocus(focusRequest)
         .disabled(busy)
         .budgieDialogDismissDisabled(busy)
         .onChange(of: pattern) { error = nil }
@@ -118,7 +129,19 @@ struct RuleEditorDialog: View {
             category = Self.categoryAfterTypeChange(category, from: categoryNames(for: old), to: categoryNames(for: new))
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            scrollFlash += 1
+            if !reduceMotion { scrollFlash += 1 }
+        }
+        .protectAmounts(formatter.hideBalances && (rule?.minimumAmount != nil || rule?.maximumAmount != nil), cancel: onClose)
+    }
+
+    @ViewBuilder
+    private var saveError: some View {
+        if let error {
+            Text(error)
+                .textStyle(.caption)
+                .foregroundStyle(BudgieColor.danger)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
         }
     }
 
@@ -223,6 +246,7 @@ struct RuleEditorDialog: View {
             maximumError = CategorizationEditError.ruleMinimumAboveMaximum.message
         }
         if let message = minimumError ?? maximumError {
+            focusRequest = FieldFocus(minimumError != nil ? "Minimum amount" : "Maximum amount")
             AccessibilityNotification.Announcement(message).post()
             return
         }
@@ -311,33 +335,6 @@ struct RuleEditorDialog: View {
     }
 }
 
-/// Fades the bottom edge of the dialog's scroll area while more fields are
-/// below it (the keyboard is up), so the cut reads as scrollable. iOS 18
-/// and later; iOS 17 keeps the indicator flash only.
-private struct MoreBelowFade: ViewModifier {
-    @State private var moreBelow = false
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height > 1
-                } action: { _, more in
-                    moreBelow = more
-                }
-                .mask {
-                    VStack(spacing: 0) {
-                        Rectangle()
-                        LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 48)
-                    }
-                }
-        } else {
-            content
-        }
-    }
-}
-
 /// A dropdown in the redesign's field style (Material
 /// `DropdownButtonFormField`, REDESIGN_PLAN 4.1): the caption w600 above,
 /// the field box (`fieldFill`, radius 16, 1pt card border, 52 tall) with
@@ -406,12 +403,13 @@ private struct MenuField: View {
     }
 
     private func tap() {
-        if keyboardUp {
-            opening = true
-            UIApplication.dismissKeyboard()
-        } else {
-            open = true
-        }
+        // A hardware or minimised keyboard can leave the merchant or
+        // amount field focused without posting a keyboard-will-show event.
+        // Always resign it, but only wait for a visible keyboard to hide.
+        let waitForHide = keyboardUp
+        opening = waitForHide
+        UIApplication.dismissKeyboard()
+        if !waitForHide { open = true }
     }
 
     /// The options, scrolled to the current one, as tall as they need up to

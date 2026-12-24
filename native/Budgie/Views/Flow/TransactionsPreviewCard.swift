@@ -2,22 +2,22 @@ import BudgieCore
 import SwiftUI
 
 /// The Flow preview (`_buildTransactionsPreview`, hp:398-427): the three
-/// newest transactions of any month, each opening SEE ALL; with none, a
-/// tappable card 'No transactions recorded yet.' that opens it too.
+/// newest transactions across all dates. Each row opens its editor.
 struct TransactionsPreviewCard: View {
     let rows: ArraySlice<LedgerRow>
     let formatter: MoneyFormatter
-    let onOpen: () -> Void
+    let edit: (TransactionRecord) -> Void
 
     var body: some View {
         if rows.isEmpty {
-            GlowCard(onTap: onOpen) {
+            GlowCard {
                 FlowEmptyMessage(text: "No transactions recorded yet.")
             }
-            .accessibilityHint("Opens all transactions")
             .accessibilityIdentifier("flow.preview.empty")
         } else {
-            GlowListCard(rows: rows.map { FlowTransactionRow(row: $0, formatter: formatter, action: onOpen) })
+            GlowListCard(rows: rows.map { row in
+                FlowTransactionRow(row: row, formatter: formatter) { edit(row.record) }
+            })
         }
     }
 }
@@ -40,9 +40,8 @@ private struct FlowTransactionRow: View {
         let info = model.categoryInfo(named: record.category, type: record.type)
         HapticButton(action: action) {
             TransactionRowLayout(
-                // Flutter shows a blank line for an empty description.
-                title: record.description.isEmpty ? " " : record.description, isRecurring: record.isRecurring,
-                subtitle: row.flowSubtitle, amount: row.flowAmountText(formatter),
+                title: record.description, isRecurring: record.isRecurring,
+                subtitle: record.activitySubtitle, amount: row.flowAmountText(formatter),
                 amountColor: isIncome ? BudgieColor.income : BudgieColor.textPrimary
             ) {
                 FlowCategoryTile(info: info, isIncome: isIncome)
@@ -53,7 +52,7 @@ private struct FlowTransactionRow: View {
         // Read like Home's recent-activity rows: the description, then the rest.
         .accessibilityLabel(record.description.isEmpty ? "Transaction" : record.description)
         .accessibilityValue(record.activityAccessibilityValue(formatter: formatter))
-        .accessibilityHint("Opens all transactions")
+        .accessibilityHint("Edits this transaction")
         .accessibilityIdentifier("flow.preview.row")
     }
 }

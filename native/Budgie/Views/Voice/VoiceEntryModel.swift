@@ -105,7 +105,9 @@ private final class OpenAIConnection {
 @Observable
 final class VoiceEntryModel {
     enum Stage: Equatable {
+        case ready
         case recording
+        case held
         case processing
         case error(ErrorKind, message: String)
     }
@@ -123,7 +125,7 @@ final class VoiceEntryModel {
     /// Flutter's `_maxDuration`.
     static let defaultMaxSeconds = 30
 
-    private(set) var stage = Stage.recording
+    private(set) var stage = Stage.ready
     private(set) var secondsElapsed = 0
     /// True while the recorder is running: the mic's ping ring animates.
     private(set) var isPulsing = false
@@ -142,7 +144,7 @@ final class VoiceEntryModel {
     @ObservationIgnored private let onDraft: (VoiceDraft) -> Void
     @ObservationIgnored private let tickInterval: Duration
     @ObservationIgnored private var audioFile: URL?
-    @ObservationIgnored private var didBegin = false
+    @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var dismissed = false
     @ObservationIgnored private var delivered = false
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -171,16 +173,16 @@ final class VoiceEntryModel {
 
     // MARK: Lifecycle
 
-    /// Starts recording once, when the sheet first appears.
+    /// Only a tap on Start after the disclosure can open the microphone.
     func begin() {
-        guard !didBegin, !dismissed else { return }
-        didBegin = true
-        startRecording()
+        guard stage == .ready, isLive else { return }
+        restartRecording()
     }
 
     /// The sheet is going away (Cancel, drag, scrim, success): stop the
     /// recorder, drop any request in flight and delete the file.
     func cancel() {
+        guard !dismissed else { return }
         dismissed = true
         startTask?.cancel()
         work?.cancel()
@@ -189,15 +191,13 @@ final class VoiceEntryModel {
         recorder.stop()
         recorder.discardFile()
         audioFile = nil
+        transcript = nil
         services.finish()
     }
 
-    /// The app went to the background (`AppLifecycleState.paused`) or the
-    /// system interrupted the audio session (a call, Siri): stop and go on
-    /// with what was recorded. Flutter has no interruption handling; the
-    /// timer would keep counting over a paused recorder.
+    /// A lifecycle or audio event can stop capture, never send it.
     func appDidEnterBackground() {
-        if stage == .recording { stop() }
+        holdRecording()
     }
 
     /// Waits for the work in flight. For tests.
@@ -209,22 +209,26 @@ final class VoiceEntryModel {
     // MARK: Recording
 
     private func startRecording() {
-        startTask = Task { await runStartRecording() }
+        attempt += 1
+        let current = attempt
+        startTask = Task { await runStartRecording(attempt: current) }
     }
 
     /// `_startRecording`. A failure to record is shown as a no-speech error
     /// (Try again records again); Flutter lets the exception escape and
     /// leaves the sheet listening with no timer.
-    private func runStartRecording() async {
+    private func runStartRecording(attempt current: Int) async {
+        guard isLive, current == attempt else { return }
         let file: URL
         do {
             file = try await recorder.start()
         } catch {
-            guard isLive else { return }
+            guard isLive, current == attempt else { return }
             audioFile = nil
             showError(.noSpeech, error.message)
             return
         }
+        guard current == attempt else { return }
         guard isLive, stage == .recording else {
             // Stop (or dismissal) came in while permission or the recorder
             // was pending: nothing should keep running.
@@ -255,24 +259,36 @@ final class VoiceEntryModel {
         }
     }
 
-    /// One second of recording (the 1 s `Timer.periodic`): at the cap, stop
-    /// and go on.
     func tick() {
-        guard stage == .recording else { return }
+        guard stage == .recording, isLive, isPulsing else { return }
         secondsElapsed += 1
-        if secondsElapsed >= maxSeconds { stop() }
+        if secondsElapsed >= maxSeconds { holdRecording() }
     }
 
-    /// `_stopAndProcess`: the Stop button, the cap and the background all
-    /// end up here.
-    func stop() {
-        guard stage == .recording else { return }
-        stage = .processing
+    private func holdRecording() {
+        guard stage == .recording, isLive else { return }
         timer?.cancel()
         isPulsing = false
         stops += 1
+        recorder.stop()
+        if audioFile == nil {
+            // Permission was still pending. A late grant must not start a
+            // recorder when the user returns from the lock screen.
+            startTask?.cancel()
+            stage = .ready
+        } else {
+            stage = .held
+        }
+    }
+
+    /// Explicit Stop and send, or Send from a stopped recording. No
+    /// interruption, timer or appearance callback enters the network path.
+    func send() {
+        guard isLive, stage == .recording || stage == .held else { return }
+        if stage == .recording { holdRecording() }
+        guard stage == .held, audioFile != nil else { return }
+        stage = .processing
         work = Task {
-            recorder.stop()
             guard isLive else { return }
             await transcribeAndParse()
         }
@@ -300,6 +316,8 @@ final class VoiceEntryModel {
             return
         }
         guard isLive else { return }
+        recorder.discardFile()
+        audioFile = nil
         transcript = text
         await parse(text)
     }
@@ -319,6 +337,10 @@ final class VoiceEntryModel {
     }
 
     private func showError(_ kind: ErrorKind, _ message: String) {
+        if kind == .noSpeech {
+            recorder.discardFile()
+            audioFile = nil
+        }
         errors += 1
         isPulsing = false
         stage = .error(kind, message: message)

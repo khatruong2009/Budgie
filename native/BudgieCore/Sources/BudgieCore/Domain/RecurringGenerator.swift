@@ -71,6 +71,7 @@ public enum RecurringGenerator {
     /// today is still generated; the ones missed while paused are not.
     public static func resumedCursor(of template: RecurringTemplate, now: DartDateTime, calendar: DartCalendar) -> DartDateTime {
         var cursor = template.nextOccurrence
+        guard hasAdvancingDay(template) else { return cursor }
         while cursor.isBefore(now) && !calendar.isSameDay(cursor, now) {
             cursor = nextOccurrence(of: template, after: cursor, calendar: calendar)
         }
@@ -83,6 +84,42 @@ public enum RecurringGenerator {
         public var changed: Bool { !generated.isEmpty || !advancedTemplates.isEmpty }
     }
 
+    /// The form and the writer must agree on "today", DST and the inclusive
+    /// 90-day lookback. Skipped dates still advance the stored cursor.
+    public static func dueSchedule(
+        start: DartDateTime, pattern: RecurrencePattern, dayOfMonth: Int?, now: DartDateTime, calendar: DartCalendar
+    ) -> (dates: [DartDateTime], next: DartDateTime) {
+        // A zero or negative day rolls back into the same (or an earlier)
+        // month in Dart's lenient calendar. Never loop or post a partial batch.
+        if pattern == .monthly, let dayOfMonth, dayOfMonth < 1 { return ([], start) }
+        let floor = now.adding(days: -90)
+        var cursor = start
+        var dates: [DartDateTime] = []
+        while cursor.isBefore(now) || calendar.isSameDay(cursor, now) {
+            if cursor.isAfter(floor) || calendar.isSameDay(cursor, floor) { dates.append(cursor) }
+            cursor = nextOccurrence(pattern: pattern, dayOfMonth: dayOfMonth, after: cursor, calendar: calendar)
+        }
+        return (dates, cursor)
+    }
+
+    private static func hasAdvancingDay(_ template: RecurringTemplate) -> Bool {
+        template.pattern != .monthly || (template.dayOfMonth ?? 0) > 0
+    }
+
+    /// Adding one schedule also runs every other due template. Keep the
+    /// disclosure in the form and the actual generation on the same rules.
+    /// A malformed monthly template without an advancing day stays untouched.
+    public static func dueSchedule(
+        for template: RecurringTemplate, now: DartDateTime, calendar: DartCalendar
+    ) -> (dates: [DartDateTime], next: DartDateTime)? {
+        guard template.isActive, hasAdvancingDay(template),
+              template.nextOccurrence.isBefore(now) || calendar.isSameDay(template.nextOccurrence, now)
+        else { return nil }
+        return dueSchedule(
+            start: template.nextOccurrence, pattern: template.pattern, dayOfMonth: template.dayOfMonth,
+            now: now, calendar: calendar)
+    }
+
     /// `generateDueTransactions`. Appends generated rows and advances the
     /// cursors in `data`; the caller commits both sections in one write.
     public static func generateDue(
@@ -90,25 +127,16 @@ public enum RecurringGenerator {
     ) -> Result {
         let calendar = data.calendar
         var result = Result()
-        func isDue(_ date: DartDateTime) -> Bool { date.isBefore(now) || calendar.isSameDay(date, now) }
-        let due = data.templates.filter { $0.isActive && isDue($0.nextOccurrence) }
-        for template in due {
-            // A monthly template without a day would crash the Dart app on the
-            // same data; leave it untouched rather than guess.
-            if template.pattern == .monthly && template.dayOfMonth == nil { continue }
-            let maxLookback = now.adding(days: -90)
-            var current = template.nextOccurrence
-            while isDue(current) {
-                if current.isAfter(maxLookback) || calendar.isSameDay(current, maxLookback) {
-                    let record = data.addTransaction(
-                        type: template.type, description: template.description, amount: template.amount,
-                        category: template.category, date: current, recurringTemplateId: template.id,
-                        id: newID(), now: clock())
-                    result.generated.append(record)
-                }
-                current = nextOccurrence(of: template, after: current, calendar: calendar)
+        for template in data.templates {
+            guard let schedule = dueSchedule(for: template, now: now, calendar: calendar) else { continue }
+            for date in schedule.dates {
+                let record = data.addTransaction(
+                    type: template.type, description: template.description, amount: template.amount,
+                    category: template.category, date: date, recurringTemplateId: template.id,
+                    id: newID(), now: clock())
+                result.generated.append(record)
             }
-            data.replaceTemplate(template.with(nextOccurrence: current))
+            data.replaceTemplate(template.with(nextOccurrence: schedule.next))
             result.advancedTemplates.append(template.id)
         }
         return result

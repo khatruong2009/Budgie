@@ -4,9 +4,8 @@ import SwiftUI
 // MARK: - Flow chips
 
 /// One of the two month-over-month tiles (`_FlowChip`,
-/// spending_page.dart:1465-1550): the label, the month's amount in whole
-/// units, the change from the month before (good changes in the income
-/// colour, bad ones in danger) and a six-month sparkline. Not tappable.
+/// spending_page.dart:1465-1550): the label, the month's exact amount, the change from the month before (good changes in the income
+/// colour, bad ones in danger) and a six-month sparkline. Tap for exact figures.
 struct FlowChip: View {
     let label: String
     let amount: Double
@@ -17,7 +16,16 @@ struct FlowChip: View {
     /// Income: a rise is good. Expenses: a fall is good.
     let goodWhenUp: Bool
     let previousMonthName: String
+    let priorHasRows: Bool
+    let currentHasRows: Bool
     let formatter: MoneyFormatter
+
+    private var comparison: String {
+        guard currentHasRows else { return "No entries" }
+        guard priorHasRows else { return "No \(previousMonthName) data" }
+        guard let delta else { return "From \(formatter.format(0, decimalDigits: 0)) in \(previousMonthName)" }
+        return HomeSummary.deltaLabel(delta: delta, previousMonthName: previousMonthName)
+    }
 
     private var deltaColor: Color {
         guard let delta else { return BudgieColor.textTertiary }
@@ -26,30 +34,63 @@ struct FlowChip: View {
     }
 
     var body: some View {
-        GlowCard(padding: 16) {
+        GlowCard(padding: 14) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(label)
-                    .textStyle(.noteStrong)
-                    .foregroundStyle(BudgieColor.textSecondary)
-                    .singleLine()
-                Text(HomeSummary.chipAmount(amount, formatter: formatter))
+                HStack {
+                    Text(label).textStyle(.noteStrong).foregroundStyle(BudgieColor.textSecondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption2.bold())
+                        .foregroundStyle(BudgieColor.textSecondary).accessibilityHidden(true)
+                }
+                Text(formatter.format(amount))
                     .textStyle(.chipAmount)
                     .foregroundStyle(BudgieColor.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.3)
-                    .padding(.top, Metrics.spacingS)
-                Text(HomeSummary.deltaLabel(delta: delta, previousMonthName: previousMonthName))
+                    .minimumScaleFactor(0.6)
+                    .padding(.top, Metrics.spacingXS)
+                Text(comparison)
                     .textStyle(.rowSubtitle)
                     .foregroundStyle(deltaColor)
-                    .singleLine()
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Metrics.spacingXXS)
                 Sparkline(values: trend, color: line)
-                    .frame(height: 28)
-                    .padding(.top, 10)
+                    .frame(height: 21)
+                    .padding(.top, 8)
                     .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A sparkline remains compact. Its exact values distinguish an empty
+/// calendar month from a month whose entries total zero.
+struct HomeTrendSheet: View {
+    let type: TransactionType
+    let month: DartDateTime
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(type == .income ? "Income" : "Expenses").sheetTitleStyle()
+            Text("Last six calendar months").textStyle(.note).foregroundStyle(BudgieColor.textSecondary)
+            ForEach(0..<6, id: \.self) { offset in
+                let date = model.calendar.addingMonths(month, -offset)
+                let summary = model.ledger.summary(forMonth: date)
+                let amount = type == .income ? summary.income : summary.expenses
+                RowOrColumn(spreads: true) {
+                    Text(DartDateFormat.yMMMM(date)).textStyle(.rowTitle)
+                    Text(summary.transactionCount == 0 ? "No entries" : model.moneyFormatter.format(amount)).textStyle(.amount)
+                }
+                .foregroundStyle(BudgieColor.textPrimary)
+                .accessibilityElement(children: .combine)
+                Hairline()
+            }
+            PillButton(title: "Done", filled: true, minHeight: 44) { dismiss() }
+        }
+        .padding(Metrics.pageHorizontal)
+        .budgieSheetFit(estimate: 472)
     }
 }
 
@@ -90,24 +131,54 @@ struct SafeToSpendCard: View {
 
     static let amountText = TextSpec(face: .gabaritoExtraBold, size: 32, tracking: -1, height: 1.05, tabular: true, relativeTo: .title)
 
+    /// Keep the estimate and the detail sheet at the same precision, even
+    /// for a shortfall under one unit. The underlying cutoff is unchanged.
+    nonisolated static func summary(_ breakdown: SafeToSpendBreakdown, formatter: MoneyFormatter)
+        -> (amount: String, detail: String, notice: String?) {
+        let amount = formatter.format(abs(breakdown.safeToSpend))
+        let days = breakdown.daysRemaining
+        let daysLeft = days == 1 ? "1 day left" : "\(days) days left"
+        let detail: String
+        if days <= 0 {
+            detail = "Month closed"
+        } else if breakdown.isOverCommitted {
+            detail = "\(daysLeft) in \(DartDateFormat.MMMM(breakdown.month))"
+        } else {
+            detail = "\(formatter.format(breakdown.dailyAllowance)) per day · \(daysLeft)"
+        }
+        let count = breakdown.excludedCount
+        let entries = count == 1 ? "1 entry" : "\(count) entries"
+        let notice = count > 0
+            ? "\(entries) excluded after \(DartDateFormat.MMMd(breakdown.asOf)) at \(DartDateFormat.jm(breakdown.asOf))"
+            : nil
+        return (amount, detail, notice)
+    }
+
     var body: some View {
-        let card = HomeSummary.safeToSpendCard(breakdown, formatter: formatter)
+        let card = HomeSummary.safeToSpendCard(breakdown)
+        let summary = Self.summary(breakdown, formatter: formatter)
         HapticButton(action: onTap) {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: Metrics.spacingXS) {
-                    Text(card.title)
+                    Text("\(card.title) · Estimate")
                         .textStyle(.noteStrong)
                         .foregroundStyle(BudgieColor.featureSecondary)
-                        .singleLine()
-                    Text(card.amount)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(summary.amount)
                         .textStyle(Self.amountText)
                         .foregroundStyle(card.isOver ? BudgieColor.featureDanger : BudgieColor.featureAmount)
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
-                    Text(card.subtitle)
+                    Text(summary.detail)
                         .textStyle(.note)
                         .foregroundStyle(BudgieColor.featureSecondary)
-                        .wrapsWords()
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let notice = summary.notice {
+                        Label(notice, systemImage: "clock")
+                            .textStyle(.noteStrong)
+                            .foregroundStyle(BudgieColor.featureText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
@@ -121,7 +192,10 @@ struct SafeToSpendCard: View {
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(card.accessibilityLabel)
+        .accessibilityLabel(
+            [card.title + " estimate, " + summary.amount, summary.detail, breakdown.cutoffLabel,
+             breakdown.exclusionLabel, "Double tap for breakdown."]
+                .compactMap { $0 }.joined(separator: ". "))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("home.safeToSpend")
     }
@@ -176,7 +250,7 @@ private struct RecentRow: View {
         let copy = HomeSummary.recentRow(record, formatter: formatter)
         HapticButton(action: onTap) {
             TransactionRowLayout(
-                title: copy.title, isRecurring: record.isRecurring, subtitle: copy.subtitle,
+                title: copy.title, isRecurring: record.isRecurring, subtitle: record.activitySubtitle,
                 amount: copy.amount, amountColor: isIncome ? BudgieColor.income : BudgieColor.textPrimary
             ) {
                 if isIncome {
@@ -199,10 +273,14 @@ private struct RecentRow: View {
 }
 
 extension TransactionRecord {
+    var activitySubtitle: String {
+        "\(category) · \(DartDateFormat.yMMMd(date))"
+    }
+
     /// The VoiceOver value of Home's and Flow's activity rows: "category, day,
     /// income|expense amount", then ", recurring".
     func activityAccessibilityValue(formatter: MoneyFormatter) -> String {
-        "\(category), \(DartDateFormat.MMMd(date)), \(type == .income ? "income" : "expense") \(formatter.format(amount))"
+        "\(category), \(DartDateFormat.yMMMd(date)), \(type == .income ? "income" : "expense") \(formatter.format(amount))"
             + (isRecurring ? ", recurring" : "")
     }
 }

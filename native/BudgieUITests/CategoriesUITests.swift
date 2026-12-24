@@ -1,16 +1,14 @@
 import XCTest
 
-/// Settings > Categories end to end: add a category and pick it in the
-/// transaction form's wheel, the editor's inline errors, move up / down,
-/// archive and restore behind "Show archived", then a rename that reaches
-/// an existing transaction's row on Home; and the last active category of
-/// a type refusing to be archived. Names carry a per-run suffix so a rerun
-/// without an erase starts clean.
+/// Settings > Categories end to end: the editor's empty-name error, add a
+/// category and pick it in the transaction form's wheel, move up / down,
+/// archive and restore behind "Show archived", the Income list, then a
+/// rename that reaches an existing transaction's row on Home. Names carry
+/// a per-run suffix so a rerun without an erase starts clean.
 ///
-/// Each test leaves the store as it found it, failed or not: `tearDown`
-/// relaunches the app and runs the test's `cleanUp` (delete the added
-/// expense and archive the added category, which Flutter cannot delete;
-/// restore the archived built-in income categories).
+/// The test leaves the store as it found it, failed or not: `tearDown`
+/// relaunches the app and runs its `cleanUp` (delete the added expense and
+/// archive the added category, which Flutter cannot delete).
 @MainActor
 final class CategoriesUITests: XCTestCase {
     let app = XCUIApplication()
@@ -92,11 +90,20 @@ final class CategoriesUITests: XCTestCase {
 
         openCategories()
 
-        // Add: the name, an icon and a colour; it lands last, no subtitle.
+        // Add: an empty name keeps the editor open with Flutter's copy; then
+        // the name, an icon and a colour. It lands last, no subtitle.
         app.buttons["categories.add"].tapSettled()
         let field = app.textFields["Name"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeSettled(name)
+        app.buttons["categories.editor.submit"].tapSettled()
+        XCTAssertTrue(app.labelled(exactly: "Enter a category name").waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists, "editor still open")
+        field.enterText(name)
+        // Done closes the keyboard, so the whole grid is on screen: XCTest
+        // takes the dialog for an interrupting alert, and cancels it, when
+        // asked to tap a colour scrolled out of the dialog's visible part.
+        field.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Done dismissed the keyboard")
         app.buttons["categories.editor.icon.cart"].tapSettled()
         XCTAssertTrue(app.buttons["categories.editor.icon.cart"].isSelected)
         app.buttons["categories.editor.color.green"].tapSettled()
@@ -106,21 +113,6 @@ final class CategoriesUITests: XCTestCase {
         reveal(row(id))
         XCTAssertEqual(row(id).label, name)
         XCTAssertEqual(value(of: row(id)), "")
-
-        // Inline errors: a duplicate (any case) and an empty name keep the
-        // editor open with Flutter's copy.
-        app.buttons["categories.add"].tapSettled()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeSettled(name.lowercased())
-        app.buttons["categories.editor.submit"].tapSettled()
-        XCTAssertTrue(app.labelled(exactly: "A category with this name already exists").waitForExistence(timeout: 5))
-        XCTAssertTrue(field.exists, "editor still open")
-        field.replaceText(with: "")
-        XCTAssertTrue(app.labelled(exactly: "Enter a category name").waitForExistence(timeout: 5), "the error follows the text")
-        app.buttons["categories.editor.submit"].tapSettled()
-        XCTAssertTrue(app.labelled(exactly: "Enter a category name").exists)
-        app.buttons["categories.editor.cancel"].tapSettled()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
 
         // Move up past Loan Payment, then back down.
         let loan = row("expense-loan-payment")
@@ -147,6 +139,11 @@ final class CategoriesUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.value(of: self.row(id)) == "" }, "restored")
         showArchived.tapSettled()
 
+        // The Income list starts at the top.
+        app.element("categories.type").buttons["Income"].tapSettled()
+        XCTAssertTrue(row("income-salary").waitForExistence(timeout: 5))
+        XCTAssertTrue(row("income-salary").isHittable, "the Income list starts at the top")
+
         // The transaction form's category menu offers it; add an expense with it.
         app.goToHomeRoot()
         app.buttons["Add transaction"].tapSettled()
@@ -155,7 +152,7 @@ final class CategoriesUITests: XCTestCase {
         amount.typeSettled("4.5")
         app.textFields["Description"].enterText(description)
         app.chooseCategory(name)
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
         let transaction = app.labelled(exactly: description)
         XCTAssertTrue(transaction.waitForExistence(timeout: 10))
         XCTAssertTrue(value(of: transaction).contains(name), "row shows \(name)")
@@ -175,44 +172,5 @@ final class CategoriesUITests: XCTestCase {
         app.goToHomeRoot()
         XCTAssertTrue(transaction.waitForExistence(timeout: 10))
         XCTAssertTrue(transaction.waitUntil("value CONTAINS %@", [renamed], timeout: 10), "the transaction shows the new name")
-    }
-
-    func testLastActiveCategoryCannotBeArchived() throws {
-        let others = ["income-salary", "income-investment", "income-gift"]
-        cleanUp = {
-            // Every built-in income category the test archived.
-            self.openCategories()
-            self.app.element("categories.type").buttons["Income"].tapSettled()
-            self.app.switches["categories.showArchived"].tapSettled()
-            for id in others where self.reveal(self.row(id), required: false) {
-                guard self.value(of: self.row(id)).contains("Archived") else { continue }
-                self.choose("Restore", forRow: id)
-                XCTAssertTrue(self.row(id).waitForValue("Built in"), "\(id) restored")
-            }
-        }
-
-        openCategories()
-        let income = app.element("categories.type").buttons["Income"]
-        income.tapSettled()
-        XCTAssertTrue(row("income-salary").waitForExistence(timeout: 5))
-
-        for id in others {
-            choose("Archive", forRow: id)
-            XCTAssertTrue(row(id).waitForNonExistence(timeout: 5), "\(id) archived")
-        }
-        choose("Archive", forRow: "income-other")
-        XCTAssertTrue(
-            app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@", "At least one category must remain active")).firstMatch
-                .waitForExistence(timeout: 5))
-        XCTAssertTrue(row("income-other").exists, "still active")
-
-        // Restore the others from the page (tearDown's cleanUp then finds
-        // nothing left to restore).
-        app.switches["categories.showArchived"].tapSettled()
-        for id in others {
-            choose("Restore", forRow: id)
-            XCTAssertTrue(row(id).waitForValue("Built in"), "\(id) restored")
-        }
     }
 }

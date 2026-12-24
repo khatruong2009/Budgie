@@ -18,23 +18,39 @@ struct DonutChart: View {
     let onSelect: (Int?) -> Void
 
     @State private var selectionChanges = 0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private static let size = CGFloat(DonutGeometry.size)
     /// The centre disc's diameter: 240 - 2 x 38 = 164.
     private static let discDiameter = size - 2 * CGFloat(DonutGeometry.centreDiscInset)
 
     var body: some View {
+        VStack(spacing: Metrics.spacingM) {
+            plot
+            if textSize >= .xxLarge {
+                DonutCentreLabel(label: breakdown.centreLabel(selectedSlice: selectedSlice), formatter: formatter, expanded: true)
+                    .multilineTextAlignment(.center)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var plot: some View {
         let geometry = breakdown.donut
-        ZStack {
+        return ZStack {
             DonutRing(geometry: geometry, colors: breakdown.slices.map(\.palette.color), selectedIndex: selectedSlice)
                 // A new month is a new ring: its sweep starts again from 0.
                 .id(breakdown.month)
             Circle()
                 .fill(BudgieColor.background)
                 .frame(width: Self.discDiameter, height: Self.discDiameter)
-            DonutCentreLabel(label: breakdown.centreLabel(selectedSlice: selectedSlice), formatter: formatter)
-                .frame(width: Self.discDiameter, height: Self.discDiameter)
-                .allowsHitTesting(false)
+            if textSize < .xxLarge {
+                DonutCentreLabel(label: breakdown.centreLabel(selectedSlice: selectedSlice), formatter: formatter)
+                    .frame(width: Self.discDiameter, height: Self.discDiameter)
+                    .allowsHitTesting(false)
+            } else {
+                Image(systemName: "chart.pie").font(.largeTitle).foregroundStyle(BudgieColor.textSecondary)
+            }
         }
         .frame(width: Self.size, height: Self.size)
         .contentShape(Rectangle())
@@ -151,6 +167,8 @@ private struct DonutCentreLabel: View {
     let label: CategoryBreakdown.CentreLabel
     let formatter: MoneyFormatter
 
+    var expanded = false
+
     /// `AppTypography.eyebrow` for text that is already uppercased
     /// (`DartString.uppercase`), so it is not cased again.
     private static let eyebrow = TextSpec(face: .monoSemiBold, size: 11, tracking: 2.4, relativeTo: .caption2)
@@ -171,8 +189,8 @@ private struct DonutCentreLabel: View {
                 Text(title)
                     .textStyle(Self.eyebrow)
                     .foregroundStyle(BudgieColor.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.05)
+                    .lineLimit(expanded ? nil : 1)
+                    .minimumScaleFactor(expanded ? 1 : 0.65)
                 hero(value)
                 Text(percentText)
                     .textStyle(.rowSubtitle)
@@ -206,7 +224,6 @@ private struct DeltaPill: View {
             case .down: (BudgieColor.income, "arrow.down.left")
             }
         PillChip(label: delta.text, color: color, symbol: symbol, horizontalPadding: 9, verticalPadding: 3)
-            .singleLine()
-            .minimumScaleFactor(0.5)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

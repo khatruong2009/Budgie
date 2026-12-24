@@ -15,6 +15,17 @@ extension View {
     }
 }
 
+/// Keep the minimum target inside the button. A frame around the whole
+/// button can leave only the text itself responsive, especially for Done.
+struct InlineActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: Metrics.touchTarget, minHeight: Metrics.touchTarget)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
 /// Small badge (`PillChip`): tinted (colour at 14%) or outlined (colour at
 /// 40%), optional 15pt symbol, badge text in the colour.
 struct PillChip: View {
@@ -55,16 +66,18 @@ struct PillButton: View {
     var color: Color = BudgieColor.accent
     var filled = false
     var height: CGFloat? = nil
-    /// Instead of a fixed height: at least this tall, growing with the
-    /// label at large Dynamic Type sizes.
+    /// An explicit minimum also adds vertical padding to the label.
     var minHeight: CGFloat? = nil
     /// A write is awaited: a spinner over a capsule in `color`. The caller
     /// disables the button.
     var loading = false
     let action: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
         let foreground = filled ? BudgieColor.onAccent : color
+        let minimum = minHeight ?? height ?? (filled ? Metrics.pillButtonCompactHeight : Metrics.pillButtonHeight)
         HapticButton(action: action) {
             HStack(spacing: filled ? 6 : 8) {
                 if let symbol {
@@ -74,13 +87,13 @@ struct PillButton: View {
                 }
                 Text(title)
                     .font(.custom(BudgieFont.gabaritoBold.postScriptName, size: filled ? 14 : 15, relativeTo: .body))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(foreground)
             .padding(.horizontal, 20)
-            .padding(.vertical, minHeight == nil ? 0 : Metrics.spacingS)
-            .frame(maxWidth: .infinity)
-            .frame(height: minHeight == nil ? height ?? (filled ? Metrics.pillButtonCompactHeight : Metrics.pillButtonHeight) : nil)
-            .frame(minHeight: minHeight)
+            .padding(.vertical, minHeight != nil || textSize.isAccessibilitySize ? Metrics.spacingS : 0)
+            .frame(maxWidth: .infinity, minHeight: minimum)
             .background(filled ? color : Color.clear, in: Capsule())
             .overlay { if !filled { Capsule().strokeBorder(BudgieColor.cardBorder, lineWidth: Metrics.borderMedium) } }
             .contentShape(Capsule())
@@ -126,9 +139,12 @@ struct SegmentedPills: View {
     var fillWidth = false
 
     @Namespace private var namespace
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: mono ? 4 : 0) {
+        let stacked = !mono && textSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: mono ? 4 : 0))
+        layout {
             ForEach(items.indices, id: \.self) { index in
                 let selected = index == selection
                 Button {
@@ -136,14 +152,16 @@ struct SegmentedPills: View {
                 } label: {
                     Text(items[index])
                         .font(labelFont(selected: selected))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
+                        .lineLimit(stacked ? nil : 1)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(stacked ? 1 : 0.85)
                         .tracking(0)
                         .foregroundStyle(
                             selected ? (mono ? BudgieColor.accent : BudgieColor.selectionText) : BudgieColor.dockInactiveIcon)
                         .padding(.horizontal, mono ? 11 : 12)
                         .padding(.vertical, mono ? 5 : 6)
-                        .frame(maxWidth: fillWidth ? .infinity : nil, maxHeight: fillWidth ? .infinity : nil)
+                        .frame(minWidth: mono ? Metrics.touchTarget : nil,
+                               maxWidth: fillWidth || stacked ? .infinity : nil, minHeight: stacked ? Metrics.touchTarget : nil)
                         .background {
                             if selected {
                                 Capsule()
@@ -152,14 +170,18 @@ struct SegmentedPills: View {
                             }
                         }
                         // The capsule draws 23-26pt tall; the tap area is 44.
-                        .tapArea(horizontal: mono ? 4 : 0, vertical: mono ? 11 : 9)
+                        .tapArea(vertical: stacked ? 0 : (mono ? 11 : 9))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(mono ? 0 : 3)
-        .background { if !mono { Capsule().fill(BudgieColor.track) } }
+        .background {
+            if !mono {
+                RoundedRectangle(cornerRadius: stacked ? Metrics.radiusL : 100, style: .continuous).fill(BudgieColor.track)
+            }
+        }
         // A container, so an identifier or label given to the control does
         // not replace its segments' own elements.
         .accessibilityElement(children: .contain)

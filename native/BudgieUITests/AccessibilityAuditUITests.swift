@@ -132,16 +132,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         return false
     }
 
-    /// A screen that could not be reached. At accessibility-XXXL some sheets
-    /// need scrolling to reach their buttons, so there it is recorded as
-    /// skipped (FOLLOW-UP: audit those at XXXL by scrolling to them); at the
-    /// default size it fails the test.
+    /// The largest text pass also needs a usable path to every
+    /// requested screen. Log where it stopped before recovering.
     private func reportNavigationFailure(_ message: String) {
-        if runner.pass == "xxxl" {
-            AuditReport.write("xxxl | SKIPPED | \(message)")
-        } else {
-            XCTFail("[\(runner.pass)] \(message)")
-        }
+        let pass = runner?.pass ?? "setup"
+        AuditReport.write("\(pass) | NAVIGATION FAILED | \(message)")
+        XCTFail("[\(pass)] \(message)")
     }
 
     /// Taps an element that must be there; false (and a failure) when it is not.
@@ -169,9 +165,11 @@ final class AccessibilityAuditUITests: XCTestCase {
         }
     }
 
-    /// Audits the page at the top, then scrolled to the bottom.
-    func auditTopAndBottom(_ name: String) {
+    /// Audits the page at the top, then scrolled to the bottom. A page that
+    /// fits on one screen at the default text size scrolls only at XXXL.
+    func auditTopAndBottom(_ name: String, fitsAtDefaultSize: Bool = false) {
         runner.audit(name)
+        if fitsAtDefaultSize && runner.pass != "xxxl" { return }
         for _ in 0..<3 { app.swipeUp() }
         runner.audit("\(name) (bottom)")
         for _ in 0..<3 { app.swipeDown() }
@@ -228,60 +226,59 @@ final class AccessibilityAuditUITests: XCTestCase {
         } }
     }
 
-    /// The three onboarding pages.
-    func testOnboardingPages() throws {
+    /// The screens that need their own launch: both onboarding pages, the
+    /// lock screen and the voice sheet.
+    func testOnboardingLockScreenAndVoiceSheet() throws {
         launch()
         rememberTheme()
         chooseTheme("Light")
+        runner = AuditRunner(app: app, pass: "light", types: Self.defaultSizeTypes)
+
+        // Both onboarding pages.
         app.terminate()
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "0"
         app.launch()
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
-        for page in 1...3 {
+        for page in 1...2 {
             guard expect(app.element("onboarding.page.\(page)"), "onboarding page \(page)", timeout: 20) else { break }
             runner.audit("Onboarding page \(page)")
-            if page < 3 { app.buttons["onboarding.next"].tapSettled() }
+            if page < 2 { app.buttons["onboarding.next"].tapSettled() }
         }
         app.buttons["onboarding.skip"].firstMatch.tapSettled()
         app.launchEnvironment["BUDGIE_SKIP_ONBOARDING"] = "1"
         XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 10))
-    }
 
-    /// The lock screen (the DEBUG hook locks the app in
-    /// memory and fails every authentication).
-    func testLockScreen() throws {
-        launch()
-        rememberTheme()
-        chooseTheme("Light")
+        // The lock screen (the DEBUG hook locks the app in memory and fails
+        // every authentication).
         extraEnvironment = ["BUDGIE_UITEST_APP_LOCK": "3600", "BUDGIE_UITEST_AUTH_SUCCESSES": "0"]
         launch(waitForHome: false)
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         if expect(app.staticTexts["Budgie is locked"], "the lock screen", timeout: 20) {
             runner.audit("Lock screen")
         }
-        extraEnvironment = [:]
         app.launchEnvironment.removeValue(forKey: "BUDGIE_UITEST_APP_LOCK")
         app.launchEnvironment.removeValue(forKey: "BUDGIE_UITEST_AUTH_SUCCESSES")
-        launch()
-    }
 
-    /// The voice sheet with the microphone denied: its error state, with
-    /// Try again and Cancel. Nothing reaches OpenAI.
-    func testVoiceSheetMicrophoneDenied() throws {
-        launch()
-        rememberTheme()
-        chooseTheme("Light")
+        // The voice sheet with the microphone denied: its error state, with
+        // Try again and Cancel. Nothing reaches OpenAI.
         extraEnvironment = ["BUDGIE_VOICE_MIC_DENIED": "1"]
         launch()
-        runner = AuditRunner(app: app, pass: "Light".lowercased(), types: Self.defaultSizeTypes)
         app.buttons["home.voice"].tapSettled()
+        if expect(app.buttons["voice.start"], "the privacy disclosure") {
+            XCTAssertTrue(app.staticTexts["Add by voice"].exists)
+            let disclosure = app.staticTexts["voice.disclosure"].label
+            for phrase in ["When you send", "OpenAI", "recording", "transcript", "today’s date",
+                           "category names", "custom ones", "review it before saving"] {
+                XCTAssertTrue(disclosure.contains(phrase), "Missing from the spoken disclosure: \(phrase)")
+            }
+            XCTAssertEqual(app.buttons["voice.start"].label, "Start recording")
+            XCTAssertEqual(app.buttons["voice.cancel"].label, "Cancel")
+            runner.audit("Voice entry disclosure")
+            app.buttons["voice.start"].tapSettled()
+        }
         if expect(app.staticTexts["voice.message"], "the voice error", timeout: 15) {
             runner.audit("Voice sheet, microphone denied")
             app.buttons["voice.cancel"].tapSettled()
             _ = app.staticTexts["voice.message"].waitForNonExistence(timeout: 5)
         }
-        extraEnvironment = [:]
         app.launchEnvironment.removeValue(forKey: "BUDGIE_VOICE_MIC_DENIED")
-        launch()
     }
 }

@@ -3,16 +3,9 @@ import Testing
 
 @testable import BudgieCore
 
-@Suite("Flow: range, pagination and filter state rules")
+@Suite("Flow: pagination and filter state rules")
 struct FlowStateTests {
     let calendar = DartCalendar(timeZone: Scenario.zone)
-
-    @Test("range options and labels")
-    func range() {
-        #expect(CashFlowMath.rangeOptions == [3, 6, 12])
-        #expect(CashFlowMath.defaultRange == 6)
-        #expect(CashFlowMath.rangeLabel(12) == "12 months")
-    }
 
     @Test("the visible count resets only when the filter signature changes")
     func pagination() {
@@ -37,6 +30,18 @@ struct FlowStateTests {
         #expect(filter.signature == "a|all|null|null|null|null|5.0|null")
     }
 
+    @Test("A change between canonically equivalent searches resets the visible page")
+    func unicodeSearch() {
+        var filter = TransactionFilter()
+        var pages = FilterPagination()
+        filter.searchText = "caf\u{e9}"
+        pages.sync(filter)
+        pages.loadMore()
+        filter.searchText = "cafe\u{301}"
+        pages.sync(filter)
+        #expect(pages.visibleCount == TransactionFilter.pageSize)
+    }
+
     @Test("date picks keep From <= To like the Flutter picker")
     func picks() {
         var filter = TransactionFilter()
@@ -45,8 +50,6 @@ struct FlowStateTests {
         #expect(filter.to == calendar.date(2025, 6, 1))
         filter.setTo(calendar.date(2025, 3, 1))
         #expect(filter.from == calendar.date(2025, 3, 1))
-        #expect(TransactionFilter.dateButtonValue(filter.from) == "Mar 1")
-        #expect(TransactionFilter.dateButtonValue(nil) == "Any date")
         let now = calendar.date(2026, 9, 28, 9, 15)
         #expect(filter.pickerInitialDate(isStart: true, now: now) == calendar.date(2025, 3, 1))
         #expect(TransactionFilter().pickerInitialDate(isStart: false, now: now) == now)

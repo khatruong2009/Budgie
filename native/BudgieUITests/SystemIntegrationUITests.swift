@@ -57,6 +57,9 @@ final class SystemIntegrationUITests: XCTestCase {
     /// (system_flow.sh) shows the denied message, then cancels it.
     private func expectVoiceSheet(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "app did not open", file: file, line: line)
+        XCTAssertTrue(app.buttons["voice.start"].waitForExistence(timeout: 20), file: file, line: line)
+        XCTAssertTrue(app.staticTexts["voice.disclosure"].label.contains("OpenAI"), file: file, line: line)
+        app.buttons["voice.start"].tap()
         let message = app.staticTexts["voice.message"]
         XCTAssertTrue(message.waitForExistence(timeout: 20), "voice sheet not shown", file: file, line: line)
         XCTAssertEqual(message.label, "Microphone access is off. Enable it in Settings > Budgie.", file: file, line: line)
@@ -92,8 +95,7 @@ final class SystemIntegrationUITests: XCTestCase {
     func test3_deepLinks() {
         for (link, title) in [
             ("budgetapp://add-income", "Add Income"), ("budgetapp://add-expense", "Add Expense"),
-            ("budgetapp://voice-add", nil), ("budgetapp://add_income", "Add Income"),
-            ("budgetapp://voice_add", nil),
+            ("budgetapp://voice-add", nil),
         ] as [(String, String?)] {
             XCUIDevice.shared.press(.home)
             XCUIDevice.shared.system.open(URL(string: link)!)
@@ -113,7 +115,7 @@ final class SystemIntegrationUITests: XCTestCase {
         let amount = app.textFields["Amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 10))
         amount.enterText("12")
-        app.buttons["Add"].tapSettled()
+        app.buttons["form.add"].tapSettled()
 
         XCUIDevice.shared.press(.home)
         // Edit mode: long-press an empty spot on the home screen.

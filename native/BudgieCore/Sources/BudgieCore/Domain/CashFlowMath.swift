@@ -20,9 +20,6 @@ public enum CashFlowMath {
     /// `_rangeMonths` starts at 6 (`hp:35`); it is page state, not persisted.
     public static let defaultRange = 6
 
-    /// `_rangeLabel`: "6 months".
-    public static func rangeLabel(_ months: Int) -> String { "\(months) months" }
-
     /// `_getChartDisplayData` (`hp:126-141`): entries of `history` (ascending,
     /// months with data) up to and including the selected month, then the last
     /// `months` of those.
@@ -43,8 +40,7 @@ public enum CashFlowMath {
         /// Σincome > 0 ? savings / Σincome × 100 : 0.
         public let savingsRate: Double
 
-        /// Chip colour: income when true, danger otherwise (`hp:224, 234`).
-        public var avgSavedIsPositive: Bool { avgSaved >= 0 }
+        /// Chip colour: income when true, danger otherwise (`hp:234`).
         public var savingsRateIsPositive: Bool { savingsRate >= 0 }
     }
 
@@ -57,12 +53,6 @@ public enum CashFlowMath {
         let avgSavings = totalSavings / Double(window.count)
         let savingsRate = totalIncome > 0 ? (totalSavings / totalIncome) * 100 : 0.0
         return Metrics(avgSaved: avgSavings, savingsRate: savingsRate)
-    }
-
-    /// 'AVG SAVED / MO' value: `formatSigned(avg, decimalDigits: 0)` (no '+';
-    /// a value in (-0.5, 0) prints "-$0").
-    public static func avgSavedText(_ avgSaved: Double, formatter: MoneyFormatter) -> String {
-        formatter.formatSigned(avgSaved, decimalDigits: 0)
     }
 
     /// 'SAVINGS RATE' value: `'${rate.toStringAsFixed(0)}%'` ("-0%" kept).
@@ -106,10 +96,6 @@ public enum CashFlowMath {
         public let income: YearOverYearRow
         public let expenses: YearOverYearRow
 
-        /// "SEP '26 VS SEP '25".
-        public var headerText: String {
-            DartDateFormat.MMMyy(currentMonth).uppercased() + " VS " + DartDateFormat.MMMyy(previousMonth).uppercased()
-        }
         /// Income delta colour: income when true ('new' and 0% included), else danger.
         public var incomeDeltaIsGood: Bool { (income.delta ?? 0) >= 0 }
         /// Expense delta colour: danger when true (a rise), else income.
@@ -138,17 +124,14 @@ public enum CashFlowMath {
 
     // MARK: Net cash flow bars
 
-    /// `_NetCashFlowBars` constants (`hp:681-684`).
-    public static let barChartHeight = 190.0
-    /// Distance from the chart top to the zero baseline.
+    /// `_NetCashFlowBars` constants (`hp:681-684`). Distance from the chart
+    /// top to the zero baseline.
     public static let barBaselineY = 116.0
     public static let maxPositiveBarHeight = 76.0
     public static let maxNegativeBarHeight = 40.0
     public static let maxBarWidth = 34.0
     /// Corner radius of every bar.
     public static let barCornerRadius = 10.0
-    /// The current-month badge sits this far above the bar top.
-    public static let badgeOffset = 30.0
 
     public struct Bar: Sendable, Equatable {
         public let entry: MonthCashFlow
@@ -164,10 +147,6 @@ public enum CashFlowMath {
 
         /// "SEP" (`DateFormat.MMM` upper-cased).
         public var monthLabel: String { DartDateFormat.MMM(entry.month).uppercased() }
-        /// Badge box: y of its top edge (`barTop - 30`); the capsule is
-        /// centred in a box `4 × barWidth` wide starting `1.5 × barWidth`
-        /// left of the bar (`hp:815-818`). Only the current bar has one.
-        public var badgeTop: Double { top - CashFlowMath.badgeOffset }
     }
 
     public struct BarLayout: Sendable, Equatable {
@@ -197,13 +176,6 @@ public enum CashFlowMath {
         return BarLayout(barWidth: barWidth, bars: bars)
     }
 
-    /// The current bar's badge: `formatSigned(net, decimalDigits: 0,
-    /// plusForPositive: true)`: "+$2,322", "-$450", "$0" at exactly zero,
-    /// "+$0" / "-$0" for |net| < 0.5.
-    public static func badgeText(_ net: Double, formatter: MoneyFormatter) -> String {
-        formatter.formatSigned(net, decimalDigits: 0, plusForPositive: true)
-    }
-
     // MARK: Month detail sheet
 
     /// `_showMonthDetailsBottomSheet` (`hp:498-620`) for the tapped entry.
@@ -214,15 +186,10 @@ public enum CashFlowMath {
 
         /// `data.income - data.expenses`.
         public var net: Double { entry.net }
-        /// Net colour (income when true, else danger) and icon (check when
-        /// true, else `trending_up`, as Flutter).
-        public var netIsPositive: Bool { net >= 0 }
         /// "September 2026".
         public var title: String { DartDateFormat.yMMMM(entry.month) }
         public func incomeText(_ formatter: MoneyFormatter) -> String { formatter.format(entry.income) }
         public func expensesText(_ formatter: MoneyFormatter) -> String { formatter.format(entry.expenses) }
-        /// `formatSigned(net)`: two decimals, no '+'.
-        public func netText(_ formatter: MoneyFormatter) -> String { formatter.formatSigned(net) }
     }
 
     // MARK: 12-month trend

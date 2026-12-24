@@ -138,6 +138,12 @@ struct AppRoot: View {
             .onChange(of: model.themeMode, initial: true) { _, mode in
                 applyInterfaceStyle(mode == .light ? .light : mode == .dark ? .dark : .unspecified)
             }
+            .onChange(of: sceneState.phase) { _, phase in
+                if phase == .active { model.refreshReportingMonth(at: model.now) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                model.refreshReportingMonth(at: model.now)
+            }
             .task { await model.start() }
     }
 }

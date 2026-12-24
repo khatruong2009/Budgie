@@ -91,21 +91,32 @@ extension View {
     }
 }
 
-/// A GlowCard with 8pt padding and 1pt hairlines inset 12 between rows
-/// (`GlowListCard`). `lazy` builds only the rows on screen (inside a scroll
-/// view): for a list that can have hundreds of rows, like an account's
-/// balance timeline (docs/PERFORMANCE.md).
+/// Keep a short card's rows mounted as Dynamic Type changes its height.
+/// A nested lazy stack can drop a focused row as it moves offscreen.
+/// Defer offscreen work for long timelines and high-volume days.
+struct CardRowStack<Content: View>: View {
+    let count: Int
+    var lazy = true
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if lazy && count > 20 {
+            LazyVStack(spacing: 0, content: content)
+        } else {
+            VStack(spacing: 0, content: content)
+        }
+    }
+}
+
+/// A GlowCard with 8pt padding and 1pt hairlines inset 12 between rows.
+/// Use `lazy` for unbounded lists inside a scroll view.
 struct GlowListCard<Row: View>: View {
     var lazy = false
     let rows: [Row]
 
     var body: some View {
         GlowCard(padding: Metrics.listCardPadding) {
-            if lazy {
-                LazyVStack(spacing: 0) { content }
-            } else {
-                VStack(spacing: 0) { content }
-            }
+            CardRowStack(count: rows.count, lazy: lazy) { content }
         }
     }
 
@@ -157,74 +168,61 @@ extension IconTile {
     }
 }
 
-/// The inside of a transaction row: tile, title (with the recurrence mark),
-/// subtitle and a trailing amount that keeps its own width. Presentational
-/// only; the button, accessibility and data stay with the row.
+/// Keep one label across text sizes. Tighten a near fit and give
+/// longer names as many lines as needed.
+struct CategoryTitle: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .textStyle(.rowTitle)
+            .foregroundStyle(BudgieColor.textPrimary)
+            .allowsTightening(true)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One transaction treatment for previews, searches and category details.
+/// The amount stays on the right and long names wrap beside it; it moves
+/// below the text only at accessibility text sizes.
 struct TransactionRowLayout<Tile: View>: View {
-    var titleLines: Int? = 1
-    /// Set on a title that names its alignment (`.multilineTextAlignment`).
-    var titleAlignment: TextAlignment? = nil
-    /// The text column's minimum width, when it has one.
-    var textMinWidth: CGFloat? = nil
-    /// A subtitle with no line limit and an amount limited to `lineLimit(1)`,
-    /// instead of both being `singleLine()`.
-    var plainSubtitleAndAmount = false
+    var titleLines: Int? = 2
     let title: String
     let isRecurring: Bool
     let subtitle: String
     let amount: String
     let amountColor: Color
     @ViewBuilder let tile: Tile
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: 12) {
-            tile
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    titleText
-                    if isRecurring { RecurrenceGlyph(size: 16).fixedSize() }
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 8))
+        HStack(spacing: 10) {
+            if !textSize.isAccessibilitySize { tile }
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(title.isEmpty ? "Transaction" : title)
+                            .textStyle(.rowTitle)
+                            .foregroundStyle(BudgieColor.textPrimary)
+                            .lineLimit(textSize.isAccessibilitySize ? nil : titleLines)
+                        if isRecurring { RecurrenceGlyph(size: 16).fixedSize() }
+                    }
+                    Text(subtitle).textStyle(.rowSubtitle).foregroundStyle(BudgieColor.textSecondary)
                 }
-                subtitleText
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).textStyle(.sheetRowValue).foregroundStyle(amountColor)
+                    .moneyLine()
+                    .layoutPriority(1)
             }
-            .frame(minWidth: textMinWidth, maxWidth: .infinity, alignment: .leading)
-            amountText
-                .layoutPriority(1)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(BudgieColor.textTertiary).accessibilityHidden(true)
         }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(12)
-    }
-
-    @ViewBuilder private var titleText: some View {
-        let text = Text(title)
-            .textStyle(.rowTitle)
-            .foregroundStyle(BudgieColor.textPrimary)
-            .lineLimit(titleLines)
-        if let titleAlignment {
-            text.multilineTextAlignment(titleAlignment)
-        } else {
-            text
-        }
-    }
-
-    @ViewBuilder private var subtitleText: some View {
-        let text = Text(subtitle)
-            .textStyle(.rowSubtitle)
-            .foregroundStyle(BudgieColor.textSecondary)
-        if plainSubtitleAndAmount {
-            text
-        } else {
-            text.singleLine()
-        }
-    }
-
-    @ViewBuilder private var amountText: some View {
-        let text = Text(amount)
-            .textStyle(.amountSmall)
-            .foregroundStyle(amountColor)
-        if plainSubtitleAndAmount {
-            text.lineLimit(1)
-        } else {
-            text.singleLine()
-        }
     }
 }
 
@@ -259,6 +257,7 @@ struct OptionRow: View {
     var hidesCheckFromVoiceOver = true
     var fillsWidth = false
     var explicitLabel = false
+    var subtitle: String? = nil
     var identifier: String? = nil
     let action: () -> Void
 
@@ -277,10 +276,15 @@ struct OptionRow: View {
     @ViewBuilder private var button: some View {
         let plain = Button(action: action) {
             HStack(spacing: 14) {
-                Text(title)
-                    .textStyle(boldWhenSelected && selected ? Self.selectedStyle : .rowTitle)
-                    .foregroundStyle(BudgieColor.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: Metrics.spacingXS) {
+                    Text(title)
+                        .textStyle(boldWhenSelected && selected ? Self.selectedStyle : .rowTitle)
+                        .foregroundStyle(BudgieColor.textPrimary)
+                    if let subtitle {
+                        Text(subtitle).textStyle(.rowSubtitle).foregroundStyle(BudgieColor.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .semibold))
@@ -295,7 +299,7 @@ struct OptionRow: View {
         }
         .buttonStyle(.plain)
         if explicitLabel {
-            plain.accessibilityLabel(title)
+            plain.accessibilityLabel(title).accessibilityValue(subtitle ?? "")
         } else {
             plain
         }

@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// The 54pt accent FAB (`glow_fab.dart`): accent circle with a soft drop
+/// The primary Add action fills the available space in a bottom bar.
+/// Voice and wide-screen rail actions keep the familiar accent circle.
+/// The circular button (`glow_fab.dart`) has a soft drop
 /// shadow; scales in on appear (300ms easeOutBack), presses to 0.95, and a
 /// tap fires a 500ms burst (a ping ring expanding to 1.7x and fading, the
 /// icon popping by up to 22% with sin(pi t)). Reduce Motion
@@ -12,6 +14,7 @@ struct GlowFab: View {
     let action: () -> Void
     var longPress: (() -> Void)? = nil
 
+    @Environment(\.floatingActionAxis) private var axis
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var entered = false
     @State private var bursts = 0
@@ -20,9 +23,18 @@ struct GlowFab: View {
     @State private var pressed = false
 
     var body: some View {
+        Group {
+            if axis == .horizontal && symbol == "plus" {
+                barButton
+            } else {
+                circleButton
+            }
+        }
+    }
+
+    private var circleButton: some View {
         // The face scales in and presses; the hit target underneath stays
-        // full size, so a tap during the entry animation still lands here
-        // rather than on whatever the FAB covers.
+        // full size so a tap during the entry animation still works.
         Color.clear
             .frame(width: size, height: size)
             .overlay {
@@ -61,6 +73,40 @@ struct GlowFab: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { action() }
             .modifier(OptionalAccessibilityAction(name: "More options", action: longPress))
+    }
+
+    private var barButton: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
+            ViewThatFits(in: .horizontal) {
+                Text(label).textStyle(.rowTitle).fixedSize()
+                Text("Add").textStyle(.rowTitle)
+            }
+        }
+        .foregroundStyle(BudgieColor.onAccent)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(BudgieColor.accent, in: Capsule())
+        .contentShape(Capsule())
+        .scaleEffect(pressed ? 0.98 : 1)
+        .motion(Motion.press, value: pressed)
+        .onTapGesture {
+            taps += 1
+            action()
+        }
+        .onLongPressGesture(minimumDuration: 0.5) {
+            guard let longPress else { return }
+            longPresses += 1
+            longPress()
+        } onPressingChanged: { pressed = $0 }
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        .sensoryFeedback(.selection, trigger: longPresses)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
+        .modifier(OptionalAccessibilityAction(name: "Quick expense", action: longPress))
     }
 }
 

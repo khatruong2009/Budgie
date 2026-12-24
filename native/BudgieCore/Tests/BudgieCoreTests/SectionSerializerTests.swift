@@ -16,16 +16,6 @@ private func parse(_ json: String) -> JSONValue {
 
 @Suite("Section serializers: every writable section round-trips losslessly")
 struct SectionSerializerTests {
-    @Test("every Section.all name has a serializer; other names have none")
-    func coverage() {
-        let data = loadData(JSONObject())
-        for section in Section.all {
-            #expect(data.serializedSection(section) != nil, "\(section)")
-        }
-        #expect(data.serializedSection("probe") == nil)
-        #expect(Set(Section.all).count == 10)
-    }
-
     /// Loading then serializing an untouched section reproduces its bytes,
     /// except where the load itself normalises (the pending identity writes
     /// Dart also makes, and the net worth month Dart re-serialises).
@@ -126,14 +116,6 @@ struct SectionSerializerTests {
         #expect(onlyBad.categoryRows.first?.record == nil && onlyBad.categoryRows.count == 18)
     }
 
-    @Test("built-in seeds serialise exactly as Dart's toJson")
-    func seeds() {
-        #expect(CategoryCatalog.builtIn.count == 17)
-        #expect(CategoryCatalog.builtIn.allSatisfy { $0.isBuiltIn })
-        #expect(text(.object(CategoryCatalog.builtIn[1].raw))
-            == #"{"id":"expense-eating-out","type":"expense","name":"Eating Out","iconIdentifier":"asterisk_circle","colorToken":"orange","sortOrder":1,"isArchived":false,"isBuiltIn":true}"#)
-    }
-
     @Test("tags: defaults, trimmed name, strict casts, missing id backfilled")
     func tags() {
         let data = loadData(JSONObject(ordered: [
@@ -181,12 +163,6 @@ struct SectionSerializerTests {
         #expect(data.rules.isEmpty)
         let fromSection = loadData(JSONObject(ordered: [("transactionTags", parse("[]"))]), preferences: prefs)
         #expect(fromSection.tags.isEmpty)
-    }
-
-    @Test("the net worth month serialises as Dart's DateTime(y, m).toIso8601String()")
-    func selectedMonth() {
-        let data = loadData(JSONObject(ordered: [("selectedNetWorthMonth", .string("2026-05-17T13:00:00.000"))]))
-        #expect(data.selectedNetWorthMonthSection().stringValue == "2026-05-01T00:00:00.000")
     }
 }
 

@@ -7,15 +7,6 @@ import Testing
 /// midnight (Santiago).
 private let monthListZones = ["America/New_York", "America/Santiago"]
 
-// MARK: - The one view expression the helpers do not cover
-
-private enum ViewExpr {
-    /// CategoryTransactionsView.swift `ExpenseRow` (description, date, amount).
-    static func drillRow(_ record: TransactionRecord, _ formatter: MoneyFormatter) -> [String] {
-        [record.description, DartDateFormat.MMMd(record.date), formatter.format(record.amount)]
-    }
-}
-
 private func load(_ c: J, _ calendar: DartCalendar) throws -> (FinancialData, MoneyFormatter, LedgerIndex) {
     let sections = try JSONParser.parse(c["sections"].string!).objectValue!
     let data = loadFinancialData(sections, calendar: calendar, now: calendar.date(2026, 9, 28, 9, 15)).data
@@ -25,10 +16,10 @@ private func load(_ c: J, _ calendar: DartCalendar) throws -> (FinancialData, Mo
 
 @Suite("Month lists: SEE ALL and the category drill-in match the Flutter pages (Fixtures/monthlist)")
 struct MonthListParityTests {
-    /// The real `TransactionPage` for each dataset: the month chips, and for
-    /// every month the summary card and the list (pinned date headers with
-    /// their rows, in order), against `LedgerIndex`, the shared helpers
-    /// (`MonthListCopy`) that the views render.
+    /// The real `TransactionPage` for each dataset: for every month the
+    /// list (pinned date headers with their rows, in order), against
+    /// `LedgerIndex` and the shared helpers (`MonthListCopy`) that the views
+    /// render.
     @Test("SEE ALL page", arguments: monthListZones)
     func page(zone: String) throws {
         let f = try Fixtures.json("monthlist", zone: zone, "page.json")
@@ -46,28 +37,14 @@ struct MonthListParityTests {
                 emptyStates += 1
                 let texts = strings(c["empty"])
                 #expect(texts.contains(MonthListCopy.noTransactionsTitle), "\(label) empty title \(texts)")
-                #expect(texts.contains(MonthListCopy.noTransactionsMessage), "\(label) empty message \(texts)")
                 #expect(data.transactions.isEmpty)
                 continue
             }
             if c["hide"].bool! { hidden += 1 }
-            // Chips, in the order of the months.
-            let chips = c["chips"].array
-            #expect(chips.count == ledger.availableMonths.count, "\(label) chips")
-            for (month, chip) in zip(ledger.availableMonths, chips) {
-                let copy = MonthListCopy.chip(month)
-                same(strings(chip), [copy.month, copy.year], "\(label) chip")
-            }
-
             for m in c["months"].array {
                 let month = try calendar.parse(m["month"].string!)
                 let at = "\(label) \(m["month"].string!)"
                 months += 1
-                // Summary card.
-                let summary = ledger.summary(forMonth: month)
-                let copy = MonthListCopy.summary(summary, formatter: formatter)
-                same(strings(m["summary"]), ["Income", copy.income, "Expenses", copy.expenses, "Net Cash Flow", copy.net], "\(at) summary")
-
                 // The list: headers and rows.
                 let rows = ledger.newestFirst(inMonth: month)
                 let groups = MonthListCopy.dayGroups(from: rows)
@@ -137,7 +114,6 @@ struct MonthListParityTests {
                 for (row, dart) in zip(rows, c["rows"].array) {
                     let texts = [row.record.description, DartDateFormat.MMMd(row.record.date), formatter.format(row.record.amount)]
                     same(strings(dart["texts"]), texts, "\(label) row \(row.id)")
-                    same(texts, ViewExpr.drillRow(row.record, formatter), "\(label) view row \(row.id)")
                     expected += texts
                 }
                 same(strings(c["texts"]), expected, "\(label) texts")

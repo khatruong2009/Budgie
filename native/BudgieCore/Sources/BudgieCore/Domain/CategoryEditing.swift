@@ -1,5 +1,3 @@
-import Foundation
-
 /// Why a category edit was refused. `message` is Flutter's copy verbatim
 /// (the `ArgumentError`/`StateError` messages of category_provider.dart,
 /// which the page shows through `_friendlyError`). Nothing changed.
@@ -20,10 +18,6 @@ public enum CategoryEditError: Error, Hashable, Sendable {
         case .lastActive: "At least one category must remain active"
         }
     }
-}
-
-extension CategoryEditError: LocalizedError {
-    public var errorDescription: String? { message }
 }
 
 /// What a category edit did in memory.
@@ -131,15 +125,6 @@ extension FinancialData {
     public mutating func updateCategory(
         id: String, name: String, iconIdentifier: String, colorToken: String, now: DartDateTime
     ) throws(CategoryEditError) -> CategoryEditResult {
-        try updateCategory(
-            id: id, name: name, iconIdentifier: iconIdentifier, colorToken: colorToken, now: now, restrictRulesByType: true)
-    }
-
-    /// `restrictRulesByType: false` is Flutter's rule pass (every rule with
-    /// the old name, whatever its type), for the parity tests only.
-    mutating func updateCategory(
-        id: String, name: String, iconIdentifier: String, colorToken: String, now: DartDateTime, restrictRulesByType: Bool
-    ) throws(CategoryEditError) -> CategoryEditResult {
         guard let index = categoryRows.index(ofID: id), let existing = categoryRows[index].record else { return .unchanged }
         if let error = validateCategoryName(name, type: existing.type, excluding: id) { throw error }
         let trimmed = DartString.trim(name)
@@ -148,8 +133,7 @@ extension FinancialData {
         categoryRows[index] = .record(updated)
         var result = CategoryEditResult(category: updated, changedSections: [Section.categories], rename: nil)
         if !DartString.equal(trimmed, existing.name) {
-            let cascade = renameCategoryUses(
-                type: existing.type, from: existing.name, to: trimmed, now: now, restrictRulesByType: restrictRulesByType)
+            let cascade = renameCategoryUses(type: existing.type, from: existing.name, to: trimmed, now: now)
             result.changedSections += cascade.sections
             result.rename = cascade.rename
         }
@@ -223,14 +207,13 @@ extension FinancialData {
     /// `CategorizationProvider.renameCategory`, restricted by type per D6):
     /// every readable rule whose category equals `from` as UTF-16 and whose
     /// `transactionType` is `type` or nil (any) gets `to`. Rules of the other
-    /// type keep `from`. `restrictedTo` nil is Flutter's pass (every type).
-    /// Returns the count (the caller then writes `categorizationRules` in the
-    /// same commit).
-    mutating func renameRuleCategory(from: String, to: String, restrictedTo type: TransactionType?) -> Int {
+    /// type keep `from`. Returns the count (the caller then writes
+    /// `categorizationRules` in the same commit).
+    mutating func renameRuleCategory(from: String, to: String, restrictedTo type: TransactionType) -> Int {
         var count = 0
         for index in ruleRows.indices {
             guard let rule = ruleRows[index].record, DartString.equal(rule.category, from) else { continue }
-            if let type, let ruleType = rule.transactionType, ruleType != type { continue }
+            if let ruleType = rule.transactionType, ruleType != type { continue }
             ruleRows[index] = .record(rule.with(category: to))
             count += 1
         }
@@ -242,7 +225,7 @@ extension FinancialData {
     /// `CategorizationProvider.renameCategory`): exact (UTF-16) matches of
     /// type and name. Returns the changed sections in commit order.
     mutating func renameCategoryUses(
-        type: TransactionType, from old: String, to new: String, now: DartDateTime, restrictRulesByType: Bool
+        type: TransactionType, from old: String, to new: String, now: DartDateTime
     ) -> (sections: [String], rename: CategoryRename) {
         var rename = CategoryRename(type: type, oldName: old, newName: new)
         var sections: [String] = []
@@ -285,7 +268,7 @@ extension FinancialData {
         }
         if rename.templates > 0 { sections.append(Section.recurringTransactions) }
 
-        rename.rules = renameRuleCategory(from: old, to: new, restrictedTo: restrictRulesByType ? type : nil)
+        rename.rules = renameRuleCategory(from: old, to: new, restrictedTo: type)
         if rename.rules > 0 { sections.append(Section.categorizationRules) }
         return (sections, rename)
     }

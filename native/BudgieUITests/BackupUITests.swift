@@ -147,11 +147,11 @@ struct SettingsDataScreen {
         row.tapSettled()
     }
 
-    /// The N in the Export as CSV row's "All N transactions".
+    /// The leading count precedes the transaction noun and privacy note.
     func transactionCount() -> Int? {
         let row = app.element("settings.exportCSV")
         guard row.waitForExistence(timeout: 10), let value = row.value as? String else { return nil }
-        return Int(value.replacingOccurrences(of: "All ", with: "").replacingOccurrences(of: " transactions", with: ""))
+        return Int(value.prefix(while: \.isNumber))
     }
 
     /// Picks a staged file in the document picker: Browse (on a fresh

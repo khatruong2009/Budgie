@@ -71,7 +71,7 @@ D2 notes:
 - Use `Tab` (iOS 18+ API), gated with `#available`, or the iOS 17 `tabItem` form.
 - Consider `.tabBarMinimizeBehavior(.onScrollDown)` on iOS 26.
 - Content, FABs and banners inset against the system tab bar and safe area; there is no custom `DockMetrics`.
-- Onboarding page 3 copy ("Spend, Flow, and More") changes to reference Settings.
+- The first-run tour introduces private storage and the voice exception, then shows entry and import options.
 | D4 | Light mode fidelity equal to dark | Yes, but review dark first; the redesign is dark-first. |
 | D5 | Transaction form: centred dialog card or bottom sheet; keep the Expense/Income toggle; title in edit mode | Sheet with card styling. Keep the toggle (a superset). Use "Edit Expense/Income" titles (Flutter says "Add" even when editing, which is a bug). |
 | D6 | Flutter bugs: copy or fix | Fix where the fix is invisible to Dart, and log each in PARITY_GAPS. Covers: hard-coded `$` prefixes and en-US-only parsers; rules cascade ignoring type; the Home month wheel locked to one year; the hero ignoring hide-balances; the date picker assert on old goals; the Flow detail month pill that doesn't filter. |
@@ -80,7 +80,7 @@ D2 notes:
 | D9 | Delete tag: leave orphan `tagIds` on transactions (Flutter) or clean them | Leave them; keeps both apps identical. |
 | D10 | Backup restore: commit strategy, safety copy, old-schema backups | One commit, swapping memory only on success. Keep a pre-restore safety copy of the store. Keys a backup leaves out or sets to null (schema-1 files; only schemas 1 and 3 ever existed) leave their sections unchanged (Flutter resets them). |
 | D11 | Voice entry | **Decided: OpenAI, with the key built into the app** (Flutter's approach). See section 6 for how the key is supplied without committing it, and the limits that contain misuse. |
-| D12 | Widget: honour Hide balances; restyle fonts | Honour it; keep the widget `kind` names; restyle later. |
+| D12 | Widget display | Preserve the widget kinds and legacy keys. Honor Hide balances and use the app’s currency and number format. See MIGRATION_SPEC §11.1. |
 | D13 | Month selector patterns | Home: pill + wheel, plus a year stepper. Spend and Flow: pill + sheet. Worth and the SEE ALL list: chip strip. All as in Flutter, except the year stepper. |
 | D14 | Quick actions: open over the current tab (Flutter) or switch to Home (MVP) | Open over the current tab. |
 | D17 | Minimum iOS: stay on 17 (Liquid Glass only on 26+) or raise to 26 | Stay on 17. Design and review the look on 26+ first, and check that it degrades cleanly on 17. |
@@ -189,7 +189,7 @@ Suggested order if not fully parallel: Home, then Flow + Spend (they share `Ledg
 | **CSV import** | Faithful csv 6.0.0 parser port, header and row validation with exact error copy, multiset dedupe, confirm dialog, `importTransactions`. Adversarial-corpus parity tests. | 06 section 1.7 | M+S |
 | **Backup** | `DartJSON.encodeIndented`, canonical `toJson` for every record type, envelope encode, ordered-validation decode with exact messages, restore per D10, generator run afterwards, preference mirroring. Encode/decode parity fixtures. | 06 section 1.8 | L+M |
 | **Insights** | `InsightEngine` port (9 rules, ids byte-identical so dismissals carry over), `InsightPreferences` (dismiss/snooze prefs with Dart load quirks), section and cards on Flow, 7 ported tests plus differential fixtures. | 07 section A | L+M |
-| **Onboarding** | Flag, `completeOnboarding`, 3-page tour with Flutter copy, shown inside the lock gate. One copy change: page 3 names Settings instead of "More". Page 1 keeps Flutter's privacy sentence; its OpenAI mention ships with voice (Phase 4, bead budgie-uia.56). | 07 section B | S+M |
+| **Onboarding** | Shared flag, `completeOnboarding` and two skippable pages inside the lock gate. See UI_SPEC for the current tour and entry actions. | 07 section B | S+M |
 | **Recurring parity** | Pushed page under Settings > DATA with a summary subtitle. Card redesign, Flutter copy, manual "Generate due" button. Form: amount first, "Next 3 Occurrences" preview (`previewOccurrences`), validation copy, start-date time-of-day fix. RecurrenceGlyph on all transaction rows. | 07 section C | M |
 
 ### Phase 4: Voice entry via OpenAI (M-L; spec 07 section D)
@@ -205,7 +205,7 @@ Status (2026-09-30): implemented as option C1, including the Onboarding page 1 s
 3. **`VoiceDraftParser`:** port `parseVoiceJson` and its 40 Dart tests, plus a differential fixture from the harness.
    - It keeps category clamping, amount sanitising and the 90-day date clamp.
    - The category vocabulary is `model.categories(for:)`, with a fallback of "General" or "Other".
-4. **Recording sheet:** listening, thinking and error states; a 30 s cap; AAC 16 kHz mono; stop on background; delete the temp file; Reduce Motion path; haptics.
+4. **Recording sheet** uses explicit Start and Stop and send actions, a local stopped state, processing and errors. See §6.
 5. **Form prefill mode:** not dismissible by swipe; no "Make this recurring".
 6. **Entry points:**
    - Mic FAB on Home.
@@ -214,10 +214,10 @@ Status (2026-09-30): implemented as option C1, including the Onboarding page 1 s
    - The Voice Add widget, which already exists with that `kind`.
    - All gated on unlock.
 7. **Platform:**
-   - Add `NSMicrophoneUsageDescription` (Flutter's string).
+   - Include `NSMicrophoneUsageDescription` explaining recording and the OpenAI destination.
    - Privacy manifest and App Store privacy label: audio and transcript are sent to OpenAI.
    - Update MIGRATION_SPEC section 11, PARITY_GAPS and `RoutingTests`/`SystemIntegrationUITests`.
-   - Onboarding page 1: add the OpenAI sentence (section 6, "Copy and disclosure"; bead budgie-uia.56). The Onboarding stream shipped Flutter's sentence unchanged because voice did not exist yet.
+   - Describe optional voice use in onboarding and explain the fields in the recording sheet.
 
 ### Phase 5: Verification and release
 
@@ -271,10 +271,17 @@ The key ships inside the app bundle, as it does in Flutter. Anyone with the IPA 
 - Show a user-facing message on 401/429 instead of retry loops.
 
 **Copy and disclosure.**
-- Onboarding page 1 claims data stays on the device "unless you choose to export or share a backup". Flutter ships that claim alongside voice. Amend it to mention that voice entries are sent to OpenAI for transcription (a copy change; the flag format is unaffected). This lands with voice in Phase 4 (bead budgie-uia.56), not with the Onboarding stream: the tour ships Flutter's sentence until then.
-- Declare the data flow in the privacy label.
+Every route opens the same disclosure before microphone access. It names
+OpenAI and the recording, transcript, date and active category names. Start
+requests microphone access. Only **Stop and send** or **Send recording**
+initiates transcription. The time limit, backgrounding or an interruption
+stops capture locally. Discard or dismissal cancels work and removes the
+temporary file. After successful transcription the audio is discarded.
+Transcription retry reuses the file, drafting retry reuses the transcript,
+and no speech requires another recording. The form still requires a separate
+Add. The onboarding flag and the network exception for voice are unchanged.
 
-This contradicts AGENTS.md's offline-first rule by explicit decision. Record it there when the feature lands.
+The release privacy label needs to cover this data flow.
 
 ## 7. Security findings (act now, independent of the migration)
 

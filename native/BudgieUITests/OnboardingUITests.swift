@@ -24,7 +24,7 @@ final class OnboardingUITests: XCTestCase {
     private func expectPage(_ number: Int, _ pageTitle: String, button: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(title(pageTitle).waitForExistence(timeout: 5), "page \(number) not shown", file: file, line: line)
         XCTAssertEqual(next.label, button, file: file, line: line)
-        XCTAssertEqual(dots.value as? String, "\(number) of 3", file: file, line: line)
+        XCTAssertEqual(dots.value as? String, "\(number) of 2", file: file, line: line)
     }
 
     func testContinueThroughTheTourThenNeverAgain() throws {
@@ -35,19 +35,13 @@ final class OnboardingUITests: XCTestCase {
         expectPage(1, "Your money, made clearer.", button: "Continue")
 
         next.tap()
-        expectPage(2, "Track what comes and goes.", button: "Continue")
+        expectPage(2, "Track what comes and goes.", button: "Start budgeting")
         XCTAssertTrue(app.staticTexts["START HERE"].exists)
-
-        next.tap()
-        expectPage(3, "Plan ahead, then look back.", button: "Start budgeting")
-        XCTAssertTrue(app.staticTexts["EXPLORE WHEN READY"].exists)
-        // Longer than a subscript query allows (128 characters).
-        let pageThreeBody = "Worth tracks accounts, Goals keeps savings in view, and Spend, Flow, and Settings (behind the gear on Home) help you understand and manage your budget."
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", pageThreeBody)).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'CSV'")).firstMatch.exists)
 
         next.tap()
         XCTAssertTrue(home.waitForExistence(timeout: 10), "Start budgeting did not open the tabs")
-        XCTAssertFalse(title("Plan ahead, then look back.").exists)
+        XCTAssertFalse(title("Track what comes and goes.").exists)
 
         // The flag persisted: a normal launch goes straight to the tabs.
         app.terminate()
@@ -55,22 +49,6 @@ final class OnboardingUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(home.waitForExistence(timeout: 20))
         XCTAssertFalse(title("Your money, made clearer.").exists, "tour shown again after completing it")
-    }
-
-    func testSkipOpensTheTabs() {
-        skip.tap()
-        XCTAssertTrue(home.waitForExistence(timeout: 10), "Skip did not open the tabs")
-        XCTAssertFalse(title("Your money, made clearer.").exists)
-    }
-
-    func testSwipeBetweenPages() {
-        let pager = title("Your money, made clearer.")
-        pager.swipeLeft()
-        expectPage(2, "Track what comes and goes.", button: "Continue")
-        title("Track what comes and goes.").swipeLeft()
-        expectPage(3, "Plan ahead, then look back.", button: "Start budgeting")
-        title("Plan ahead, then look back.").swipeRight()
-        expectPage(2, "Track what comes and goes.", button: "Continue")
     }
 
     /// A link arriving during the tour waits behind it, then opens the form
@@ -83,7 +61,6 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(title("Your money, made clearer.").waitForExistence(timeout: 5), "tour gone after the link")
         XCTAssertFalse(title("Add Expense").waitForExistence(timeout: 3), "form opened over the tour")
 
-        next.tap()
         next.tap()
         next.tap()
         XCTAssertTrue(title("Add Expense").waitForExistence(timeout: 10), "queued link did not open after the tour")

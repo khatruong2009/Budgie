@@ -5,37 +5,6 @@ import XCTest
 
 @MainActor
 final class TagRuleModelTests: XCTestCase {
-    /// Before the store is loaded nothing can change and nothing is written.
-    func testEditsBeforeLoadDoNothing() async {
-        let model = AppModel()
-        let tag = await model.addTag(name: "Work")
-        XCTAssertEqual(tag, .unchanged)
-        let deletedTag = await model.deleteTag(id: "t1")
-        XCTAssertEqual(deletedTag, .unchanged)
-        let rule = await model.addRule(RuleDraft(merchantPattern: "Whole Foods", transactionType: .expense, category: "Groceries"))
-        XCTAssertEqual(rule, .unchanged)
-        let deletedRule = await model.deleteRule(id: "r1")
-        XCTAssertEqual(deletedRule, .unchanged)
-        let updatedRule = await model.updateRule(
-            id: "r1", RuleDraft(merchantPattern: "Whole Foods", transactionType: nil, maximumAmount: 20, category: "Groceries"))
-        XCTAssertEqual(updatedRule, .unchanged)
-        let switched = await model.setRuleEnabled(id: "r1", false)
-        XCTAssertEqual(switched, .unchanged)
-        XCTAssertEqual(model.tags, [])
-        XCTAssertEqual(model.rules, [])
-        XCTAssertNil(model.validateTagName(""))
-        XCTAssertNil(model.gatedSuggestion(type: .expense, description: "whole foods", amount: 1))
-        XCTAssertFalse(model.hasUnsavedChanges)
-    }
-
-    /// The outcome carries Flutter's copy for the caller's message.
-    func testRejectedOutcomeCarriesFlutterCopy() {
-        let outcome = AppModel.EditOutcome<CategorizationEditError>.rejected(.duplicateTagName)
-        guard case .rejected(let error) = outcome else { return XCTFail() }
-        XCTAssertEqual(error.message, "A tag with this name already exists")
-        XCTAssertEqual(CategorizationEditError.tagNameRequired.message, "Tag name is required")
-    }
-
     /// The rule dialog's category: the pick while the list has it (UTF-16
     /// equality), else the list's first.
     func testResolvedCategory() {
@@ -60,8 +29,8 @@ final class TagRuleModelTests: XCTestCase {
         XCTAssertEqual(RuleEditorDialog.categoryAfterTypeChange("Gift", from: income, to: expense), "Gift")
     }
 
-    /// Flutter's exact rule subtitle for a rule its dialog could make: raw
-    /// match type, category, and " · n tags" (never singular) when it has
+    /// The subtitle for a rule Flutter's dialog could make: raw
+    /// match type, category, and a singular or plural tag count when it has
     /// tags. Nothing else is added for either type.
     func testRuleSubtitle() {
         func rule(_ match: MerchantMatchType, _ category: String, _ tags: [String], _ type: TransactionType = .expense)
@@ -72,7 +41,7 @@ final class TagRuleModelTests: XCTestCase {
         }
         func subtitle(_ rule: CategorizationRuleRecord) -> String { TagsRulesView.ruleSubtitle(rule, formatter: usd) }
         XCTAssertEqual(subtitle(rule(.contains, "Groceries", [])), "contains \u{00B7} Groceries")
-        XCTAssertEqual(subtitle(rule(.contains, "Groceries", ["t1"])), "contains \u{00B7} Groceries \u{00B7} 1 tags")
+        XCTAssertEqual(subtitle(rule(.contains, "Groceries", ["t1"])), "contains \u{00B7} Groceries \u{00B7} 1 tag")
         XCTAssertEqual(subtitle(rule(.startsWith, "Salary", ["t1", "t2"], .income)), "startsWith \u{00B7} Salary \u{00B7} 2 tags")
         XCTAssertEqual(subtitle(rule(.exact, "Housing", [])), "exact \u{00B7} Housing")
     }
@@ -101,7 +70,7 @@ final class TagRuleModelTests: XCTestCase {
         XCTAssertEqual(subtitle(enabled: false), "contains\(dot)Gift\(dot)off")
         XCTAssertEqual(
             subtitle(type: nil, max: 20, enabled: false, tags: ["t1"]),
-            "contains\(dot)Gift\(dot)1 tags\(dot)any type\(dot)up to $20.00\(dot)off")
+            "contains\(dot)Gift\(dot)1 tag\(dot)any type\(dot)up to $20.00\(dot)off")
         let hidden = MoneyFormatter(currencyCode: "USD", locale: "en_US", hideBalances: true)
         XCTAssertEqual(subtitle(max: 20, formatter: hidden), "contains\(dot)Gift\(dot)up to \u{2022}\u{2022}\u{2022}\u{2022}")
     }

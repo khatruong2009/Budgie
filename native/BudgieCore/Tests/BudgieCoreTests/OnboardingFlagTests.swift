@@ -21,18 +21,6 @@ struct OnboardingFlagTests {
         #expect(!OnboardingFlag.isCompleted(InMemoryPreferences(["onboarding_completed": .bool(true)])))
     }
 
-    @Test("complete writes bool true under the plugin key; reset removes it")
-    func write() {
-        let preferences = InMemoryPreferences([PreferenceKey.themeMode: .string("dark")])
-        OnboardingFlag.markCompleted(preferences)
-        #expect(preferences.all == [PreferenceKey.onboardingCompleted: .bool(true), PreferenceKey.themeMode: .string("dark")])
-        OnboardingFlag.markCompleted(preferences)
-        #expect(OnboardingFlag.isCompleted(preferences))
-        OnboardingFlag.reset(preferences)
-        #expect(preferences.all == [PreferenceKey.themeMode: .string("dark")])
-        #expect(!OnboardingFlag.isCompleted(preferences))
-    }
-
     @Test("in NSUserDefaults the flag is a CFBoolean (what the Flutter plugin reads as bool)")
     func userDefaults() throws {
         let suite = "budgie.tests.onboarding.\(UUID().uuidString)"

@@ -42,7 +42,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Budgie uses Face ID to protect your financial data when App Lock is enabled.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Budgie uses the microphone so you can add transactions by speaking.</string>
+	<string>Budgie records a transaction for you to review. Tap Send to share the recording with OpenAI for transcription.</string>
 	<key>OPENAI_API_KEY</key>
 	<string>$(OPENAI_API_KEY)</string>
 	<key>UIAppFonts</key>

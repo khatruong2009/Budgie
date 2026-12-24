@@ -76,9 +76,7 @@ func assertDartSummary(
         #expect(data.netWorth(forMonth: month) == e["netWorth"].double, "\(label) \(key) net worth")
         #expect(data.netWorthChange(forMonth: month) == e["change"].double, "\(label) \(key) change")
         #expect(data.hasNetWorthData(forMonth: month) == e["hasData"].bool, "\(label) \(key) hasData")
-        #expect(data.trackedNetWorthEntryCount(forMonth: month) == e["tracked"].int, "\(label) \(key) tracked")
         #expect(data.updatedNetWorthEntryCount(forMonth: month) == e["updated"].int, "\(label) \(key) updated")
-        #expect(data.staleNetWorthEntryCount(forMonth: month) == e["stale"].int, "\(label) \(key) stale")
         let entries = data.netWorthEntries(forMonth: month)
         let expectedEntries = e["entries"].array
         #expect(entries.count == expectedEntries.count, "\(label) \(key) entry count")
@@ -94,7 +92,6 @@ func assertDartSummary(
         for (point, w) in zip(points, want) {
             #expect(point.date.toIso8601String() == w["date"].string, "\(label) \(field) date")
             #expect(point.assets == w["assets"].double && point.liabilities == w["liabilities"].double, "\(label) \(field) values")
-            #expect(point.assetCount == w["assetCount"].int && point.liabilityCount == w["liabilityCount"].int, "\(label) \(field) counts")
             #expect(point.granularity.rawValue == w["granularity"].string, "\(label) \(field) granularity")
         }
     }

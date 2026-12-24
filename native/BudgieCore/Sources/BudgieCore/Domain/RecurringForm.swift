@@ -111,8 +111,9 @@ public enum RecurringForm {
     public static func initialDayOfMonth(template: RecurringTemplate?, openedAt: DartDateTime) -> (day: Int, followsStart: Bool) {
         guard let template else { return (openedAt.day, true) }
         let startDay = template.startDate.day
-        guard let stored = template.dayOfMonth else { return (startDay, true) }
-        return (stored, stored == startDay)
+        guard let stored = template.dayOfMonth, stored > 0 else { return (startDay, true) }
+        let day = min(stored, 31)
+        return (day, day == startDay)
     }
 
     /// The start date a save stores: the picked day (a local midnight, as

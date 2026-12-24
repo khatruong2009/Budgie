@@ -14,6 +14,18 @@ public struct SafeToSpendBreakdown: Hashable, Sendable {
     public let flexibleBudgetReserve: Double
     public let plannedGoalContributions: Double
     public let daysRemaining: Int
+    /// Rows in the selected month after the compatibility cutoff. Counts
+    /// recorded entries only, independent of forecasts and budget reserves.
+    public let excludedCount: Int
+
+    public var cutoffLabel: String {
+        "Through \(DartDateFormat.yMMMd(asOf)) at \(DartDateFormat.jm(asOf))"
+    }
+
+    public var exclusionLabel: String? {
+        guard excludedCount > 0 else { return nil }
+        return excludedCount == 1 ? "1 later entry excluded" : "\(excludedCount) later entries excluded"
+    }
 
     public var projectedIncome: Double { actualIncome + expectedIncome }
     public var totalReserved: Double { upcomingRecurringExpenses + flexibleBudgetReserve + plannedGoalContributions }
@@ -36,11 +48,16 @@ public enum SafeToSpend {
         let monthEnd = calendar.date(m.year, m.month + 1, 0)
         let effectiveAsOf = clamp(asOf, normalizedMonth, monthEnd, calendar)
 
+        var excludedCount = 0
         var actualIncome = 0.0
         var actualExpenses = 0.0
         var actualByCategory: [String: Double] = [:]
         for transaction in transactions {
-            guard DartCalendar.isSameMonth(transaction.date, month), !transaction.date.isAfter(effectiveAsOf) else { continue }
+            guard DartCalendar.isSameMonth(transaction.date, month) else { continue }
+            if transaction.date.isAfter(effectiveAsOf) {
+                excludedCount += 1
+                continue
+            }
             if transaction.type == .income {
                 actualIncome += transaction.amount
             } else {
@@ -90,7 +107,7 @@ public enum SafeToSpend {
         return SafeToSpendBreakdown(
             month: normalizedMonth, asOf: effectiveAsOf, actualIncome: actualIncome, expectedIncome: expectedIncome,
             actualExpenses: actualExpenses, upcomingRecurringExpenses: upcoming, flexibleBudgetReserve: reserve,
-            plannedGoalContributions: goals, daysRemaining: days)
+            plannedGoalContributions: goals, daysRemaining: days, excludedCount: excludedCount)
     }
 
     /// `_clampDate`: time stripped; before the month -> the day before it

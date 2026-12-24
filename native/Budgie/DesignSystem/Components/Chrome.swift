@@ -178,25 +178,15 @@ private struct PushedTitleText: View {
 // MARK: - Floating action button inset
 
 extension View {
-    /// The floating action button(s), `fabInset` from the trailing and
-    /// bottom edges, in a safe-area inset (it follows the tab bar and clears
-    /// the scroll content). With a bottom tab bar it floats over the page,
-    /// bottom-trailing. Beside a vertical tab bar (the 27.1 rail, on the Duo)
-    /// it never covers content: in regular width it sits in a column beside
-    /// the rail, which narrows the page; in compact width in a band at the
-    /// bottom, filled with the page background, where Home's two buttons sit
-    /// side by side (`FloatingActionStack`). A fold that changes the
-    /// placement brings the button in again with its entry animation
-    /// (none with Reduce Motion). While `visible` is false the inset is
-    /// empty (it takes no room).
+    /// Reserve an opaque action row above the tab bar. On a wide device
+    /// beside a vertical rail, keep the existing dedicated action column.
     func floatingActionInset<Content: View>(visible: Bool = true, @ViewBuilder _ content: () -> Content) -> some View {
         modifier(FloatingActionInset(visible: visible, fab: content()))
     }
 }
 
 extension EnvironmentValues {
-    /// How a group of floating action buttons is stacked: vertically, or
-    /// side by side in the compact rail layout's bottom band.
+    /// Stack actions vertically in the rail column and side by side in the bottom band.
     @Entry var floatingActionAxis: Axis = .vertical
 }
 
@@ -213,11 +203,9 @@ struct FloatingActionStack<Content: View>: View {
 }
 
 private enum FloatingActionPlacement {
-    /// Over the page, bottom-trailing, above a bottom tab bar.
-    case overlay
     /// A column on the trailing edge, beside the rail (regular width).
     case column
-    /// An opaque band along the bottom (compact width beside the rail).
+    /// An opaque band above the tab bar or beside a compact rail.
     case band
 }
 
@@ -229,7 +217,7 @@ private struct FloatingActionInset<Fab: View>: ViewModifier {
         if #available(iOS 27.1, *) {
             content.modifier(RailAwareFloatingActionInset(visible: visible, fab: fab))
         } else {
-            content.modifier(FloatingActionLayout(placement: .overlay, visible: visible, fab: fab))
+            content.modifier(FloatingActionLayout(placement: .band, visible: visible, fab: fab))
         }
     }
 }
@@ -244,7 +232,7 @@ private struct RailAwareFloatingActionInset<Fab: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let placement: FloatingActionPlacement =
-            railEdge == nil ? .overlay : sizeClass == .regular ? .column : .band
+            railEdge != nil && sizeClass == .regular ? .column : .band
         content.modifier(FloatingActionLayout(placement: placement, visible: visible, fab: fab))
     }
 }
@@ -255,30 +243,35 @@ private struct FloatingActionLayout<Fab: View>: ViewModifier {
     let fab: Fab
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if visible && placement != .column {
-                    fab
-                        .environment(\.floatingActionAxis, placement == .band ? .horizontal : .vertical)
-                        .padding(.top, placement == .band ? Metrics.hairlineInset : 0)
-                        .padding(.trailing, Metrics.fabInset)
-                        .padding(.bottom, Metrics.fabInset)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .background {
-                            if placement == .band {
-                                BudgieColor.background.ignoresSafeArea(edges: .bottom)
-                            }
-                        }
-                }
-            }
-            .safeAreaInset(edge: .trailing, spacing: 0) {
-                // The page's own trailing padding separates it from the column.
-                if visible && placement == .column {
+        // Size the scroll view to the space above or beside the controls.
+        // An inset alone leaves a row's accessibility frame and hit target
+        // underneath the Add button when only the edge of the row is visible.
+        let layout = placement == .column
+            ? AnyLayout(HStackLayout(spacing: 0))
+            : AnyLayout(VStackLayout(spacing: 0))
+        layout {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipped()
+            if visible {
+                if placement == .column {
                     fab
                         .padding(.bottom, Metrics.fabInset)
                         .frame(maxHeight: .infinity, alignment: .bottom)
+                } else {
+                    fab
+                        .environment(\.floatingActionAxis, .horizontal)
+                        .frame(maxWidth: 540)
+                        .padding(.horizontal, Metrics.pageHorizontal)
+                        .padding(.vertical, Metrics.spacingS)
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(BudgieColor.background.ignoresSafeArea(edges: .bottom))
+                        .overlay(alignment: .top) { Hairline() }
                 }
             }
+        }
+        .background(BudgieColor.background)
     }
 }
 
@@ -469,6 +462,10 @@ private struct DialogHost<Dialog: View>: View {
                 .modifier(Placed(placement: placement, visible: visible, reduceMotion: reduceMotion, drag: drag))
                 .onGeometryChangeCompat { cardHeight = $0.height }
                 .gesture(placement == .bottom && !dismissDisabled ? dragToDismiss : nil)
+                // The entire card is modal. Without a container the first
+                // grouped field can inherit the trait and exclude the
+                // action buttons from that field's accessibility context.
+                .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
         }
         .onPreferenceChange(DialogDismissDisabledKey.self) { disabled in
@@ -565,20 +562,28 @@ struct DialogButtons: View {
     let cancel: () -> Void
     let submit: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        HStack(spacing: 12) {
-            PillButton(title: "Cancel", color: BudgieColor.textPrimary, height: 44, action: cancel)
+        let layout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            PillButton(title: "Cancel", color: BudgieColor.textPrimary, minHeight: 44, action: cancel)
                 .disabled(busy)
                 .accessibilityIdentifier(cancelId)
             submitButton
         }
+        // Keep both actions in their own group. Otherwise the last
+        // button can inherit the entire card as its accessibility frame.
+        .accessibilityElement(children: .contain)
         .padding(.top, top)
     }
 
     private var submitButton: some View {
         let enabled = submitEnabled ?? true
         return PillButton(
-            title: submitTitle, symbol: symbol, color: color, filled: true, height: 44, loading: busy, action: submit
+            title: submitTitle, symbol: symbol, color: color, filled: true, minHeight: 44, loading: busy, action: submit
         )
         .disabled(busy || !enabled)
         .opacity(enabled ? 1 : Metrics.opacityDisabled)
@@ -896,15 +901,11 @@ private struct LeftwardPan: UIGestureRecognizerRepresentable {
 }
 
 extension View {
-    /// Reports this view's size (a PreferenceKey reader; `onGeometryChange`
-    /// needs iOS 18).
+    /// The single-value overload is available on iOS 17. Observing the
+    /// resolved size avoids feeding intermediate accessibility layouts
+    /// back through a background GeometryReader in the same frame.
     func onGeometryChangeCompat(_ action: @escaping (CGSize) -> Void) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { action(proxy.size) }
-                    .onChange(of: proxy.size) { _, size in action(size) }
-            })
+        onGeometryChange(for: CGSize.self, of: { $0.size }, action: action)
     }
 }
 
@@ -937,14 +938,25 @@ extension Path {
         self.init(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
     }
 
-    /// fl_chart's `generateNormalBarPath`: a cubic through `points` with
-    /// `CashFlowMath.trendControlPoints` (0 smoothness is straight segments).
+    /// Keep the chart's original horizontal spacing and smoothing. Limit
+    /// each vertical tangent to half of both adjacent changes. This keeps
+    /// the Bézier controls in order, so a rising balance cannot appear to
+    /// fall between two real snapshots or overshoot a local high.
     init(smoothCurveThrough points: [CGPoint], smoothness: Double = CashFlowMath.trendCurveSmoothness) {
         self.init()
         guard let first = points.first else { return }
         move(to: first)
+        var previousRise: CGFloat = 0
         for (index, control) in CashFlowMath.trendControlPoints(points, smoothness: smoothness).enumerated() {
-            addCurve(to: points[index + 1], control1: control.0, control2: control.1)
+            let start = points[index], end = points[index + 1]
+            let change = end.y - start.y
+            let next = index + 2 < points.count ? points[index + 2].y - end.y : change
+            let limit = min(abs(change), abs(next)) / 2
+            let rise = change.sign == next.sign ? min(limit, max(-limit, end.y - control.1.y)) : 0
+            addCurve(
+                to: end, control1: CGPoint(x: control.0.x, y: start.y + previousRise),
+                control2: CGPoint(x: control.1.x, y: end.y - rise))
+            previousRise = rise
         }
     }
 }

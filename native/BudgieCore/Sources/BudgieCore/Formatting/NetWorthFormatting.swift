@@ -81,14 +81,6 @@ public enum NetWorthText {
         date.map { "Last update " + DartDateFormat.yMMMd($0) } ?? "No recorded updates yet"
     }
 
-    /// Trend card subtitle: `Showing the first recorded balance.` for one
-    /// point, else `Jan 20 to Mar 5`.
-    public static func trendRange(_ history: [NetWorthSnapshotRecord]) -> String {
-        guard let first = history.first, let last = history.last else { return "" }
-        if history.count == 1 { return "Showing the first recorded balance." }
-        return DartDateFormat.MMMd(first.recordedAt) + " to " + DartDateFormat.MMMd(last.recordedAt)
-    }
-
     /// Account history trend axis: `JAN 20`.
     public static func trendAxisLabel(_ date: DartDateTime) -> String {
         DartString.uppercase(DartDateFormat.MMMd(date))

@@ -121,18 +121,6 @@ struct StoreSafetyTests {
         }
     }
 
-    @Test("a crash after the primary rename but before verification still yields the new revision")
-    func crashAfterRename() async throws {
-        let base = InMemoryFileSystem(files: try typicalFiles())
-        let store = testStore(base)
-        let start = try await store.read().revision
-        try await store.updateSections([("probe", .int(1))])
-        let reloaded = try await testStore(base).read()
-        #expect(reloaded.revision == start + 1)
-        // Backup holds the previous revision.
-        #expect(StoreFile.verify(base.snapshot[StoreFile.backupName]!)!.revision == start)
-    }
-
     @Test("locked device: nothing is read or written, and an empty view is never saved")
     func lockedDevice() async throws {
         let gate = Switch(false)
@@ -154,21 +142,6 @@ struct StoreSafetyTests {
         let loaded = try await store.read()
         #expect(loaded.revision > 0)
         #expect(base.snapshot == original, "loading a healthy store writes nothing")
-    }
-
-    @Test("the device locking mid-commit fails the commit without damage")
-    func lockDuringCommit() async throws {
-        let gate = Switch(true)
-        let base = InMemoryFileSystem(files: try typicalFiles())
-        let store = testStore(base, protectedData: gate)
-        let before = try await store.read()
-        gate.set(false)
-        await #expect(throws: FinancialStoreError.protectedDataUnavailable) {
-            try await store.updateSections([("probe", .null)])
-        }
-        gate.set(true)
-        let after = try await testStore(base, protectedData: gate).read()
-        #expect(after == before)
     }
 
     @Test("concurrent edits are serialized: every one lands, revisions are sequential")

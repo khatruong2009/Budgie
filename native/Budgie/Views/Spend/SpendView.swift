@@ -3,16 +3,15 @@ import SwiftUI
 
 /// The Spend tab (`CategoryPage`, category_page.dart): "Spending" with a
 /// month pill, then the month's donut and its ranked category rows, or an
-/// empty state. The month is local to the tab (never `model.selectedMonth`)
-/// and defaults to the newest month with data. The breakdown is built once
+/// empty state. Shares the reporting month with Home. The breakdown is built once
 /// per render from the ledger's month summaries, with no transaction scan.
 struct SpendView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
-    /// The month the user picked; resolved against the available months on
-    /// every render and ledger change (`SpendMonth.resolve`).
-    @State private var month: DartDateTime?
     @State private var selectedSlice: Int?
+    @State private var presentation = 0
     @State private var tailExpanded = false
     @State private var showsMonthSheet = false
     @State private var drillIn: SpendDrillIn?
@@ -21,45 +20,49 @@ struct SpendView: View {
     @State private var rowTaps = 0
 
     var body: some View {
-        let months = model.ledger.availableMonths
-        let resolution = SpendMonth.resolve(selected: month, available: months)
-        // A stale month renders as the resolved one right away; the state
-        // catches up in `resolveMonth`.
-        let selection = resolution.resetsSelection ? nil : selectedSlice
-        let expanded = resolution.resetsSelection ? false : tailExpanded
-
+        let months = model.reportingMonths
+        let shown = model.selectedMonth
+        let hasEntries = !model.ledger.availableMonths.isEmpty
+        let offersLimits = hasEntries || !(model.data?.budgetLimits.isEmpty ?? true)
+        let scrollControls = textSize >= .xxLarge || verticalSize == .compact
         VStack(spacing: 0) {
-            BudgieHeader(title: "Spending") {
-                if let shown = resolution.month, !months.isEmpty {
-                    MonthPill(label: DartDateFormat.MMMM(shown)) {
-                        sheetOpens += 1
-                        showsMonthSheet = true
+            if !scrollControls { controls(month: shown, visible: offersLimits) }
+            ScrollView {
+                VStack(spacing: 0) {
+                    if scrollControls { controls(month: shown, visible: offersLimits) }
+                    if let data = model.data {
+                        if offersLimits && presentation == 1 {
+                            BudgetsSection(showAll: true)
+                                .padding(.vertical, Metrics.spacingM)
+                        } else if !hasEntries {
+                            emptyState(title: "No Expenses Yet", message: "Start tracking your expenses to see category breakdowns")
+                        } else {
+                            content(data: data, month: shown, selection: selectedSlice, expanded: tailExpanded)
+                        }
+                    } else {
+                        ProgressView().padding(.top, Metrics.spacingXL)
                     }
-                    .accessibilityIdentifier("spend.monthPill")
                 }
             }
-            if let data = model.data {
-                if months.isEmpty {
-                    emptyState(title: "No Expenses Yet", message: "Start tracking your expenses to see category breakdowns")
-                } else if let shown = resolution.month {
-                    content(data: data, month: shown, selection: selection, expanded: expanded)
-                }
-            } else {
-                ProgressView().frame(maxHeight: .infinity)
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .id(presentation)
         }
         .budgiePageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $drillIn) { CategoryTransactionsView(drillIn: $0) }
         .sheet(isPresented: $showsMonthSheet) {
-            SpendMonthSheet(months: months, selected: resolution.month) { picked in
+            SpendMonthSheet(months: months, selected: shown) { picked in
                 monthPicks += 1
-                month = picked
+                model.selectMonth(picked)
                 selectedSlice = nil
                 tailExpanded = false
             }
         }
-        .onChange(of: model.ledgerRevision, initial: true) { _, _ in resolveMonth() }
+        .onChange(of: model.selectedMonth) { _, _ in
+            selectedSlice = nil
+            tailExpanded = false
+        }
+        .onChange(of: model.ledgerRevision) { _, _ in selectedSlice = nil }
         // MonthPill plays the light impact; Flutter adds a selection click
         // as the sheet opens, and another when a month is picked.
         .sensoryFeedback(.selection, trigger: sheetOpens)
@@ -68,13 +71,21 @@ struct SpendView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: rowTaps)
     }
 
-    /// Flutter re-validates the month on every build (:40-58).
-    private func resolveMonth() {
-        let resolution = SpendMonth.resolve(selected: month, available: model.ledger.availableMonths)
-        if resolution.month != month { month = resolution.month }
-        if resolution.resetsSelection {
-            selectedSlice = nil
-            tailExpanded = false
+    @ViewBuilder
+    private func controls(month: DartDateTime, visible: Bool) -> some View {
+        BudgieHeader(title: "Spending") {
+            if visible {
+                MonthPill(label: DartDateFormat.yMMMM(month)) {
+                    sheetOpens += 1
+                    showsMonthSheet = true
+                }
+                .accessibilityIdentifier("spend.monthPill")
+            }
+        }
+        if visible {
+            SegmentedPills(items: ["Share", "Limits"], selection: $presentation, fillWidth: true)
+                .padding(.horizontal, Metrics.pageHorizontal)
+                .padding(.vertical, Metrics.spacingS)
         }
     }
 
@@ -89,19 +100,15 @@ struct SpendView: View {
         } else {
             let symbols = SpendDrillIn.activeSymbols(picker)
             let formatter = model.moneyFormatter
-            ScrollView {
-                VStack(spacing: 0) {
-                    DonutChart(breakdown: breakdown, formatter: formatter, selectedSlice: selection) { selectedSlice = $0 }
-                        .frame(maxWidth: .infinity)
-                    GlowListCard(rows: rows(breakdown, symbols: symbols, selection: selection, expanded: expanded, formatter: formatter))
-                        .padding(.top, 20)
-                }
-                .padding(.horizontal, Metrics.pageHorizontal)
-                .padding(.top, Metrics.spacingXL)
-                // The scroll view already insets for the tab bar.
-                .padding(.bottom, Metrics.pageHorizontal)
+            VStack(spacing: 0) {
+                DonutChart(breakdown: breakdown, formatter: formatter, selectedSlice: selection) { selectedSlice = $0 }
+                    .frame(maxWidth: .infinity)
+                GlowListCard(rows: rows(breakdown, symbols: symbols, selection: selection, expanded: expanded, formatter: formatter))
+                    .padding(.top, 20)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(.horizontal, Metrics.pageHorizontal)
+            .padding(.top, Metrics.spacingXL)
+            .padding(.bottom, Metrics.pageHorizontal)
         }
     }
 
@@ -124,7 +131,7 @@ struct SpendView: View {
             }
         }
         if let tail = breakdown.tail {
-            rows.append(SpendListRow(kind: expanded ? .collapse : .tail(tail), formatter: formatter) {
+            rows.append(SpendListRow(kind: expanded ? .collapse : .tail(tail, total: breakdown.total), formatter: formatter) {
                 rowTaps += 1
                 tailExpanded = !expanded
             })
@@ -134,9 +141,15 @@ struct SpendView: View {
 
     /// Both empty states fill the area under the header (:209-227).
     private func emptyState(title: String, message: String) -> some View {
-        EmptyStateView(kind: .noData, symbol: "chart.pie", title: title, message: message)
-            .frame(maxHeight: .infinity)
+        VStack(spacing: Metrics.spacingM) {
+            EmptyStateView(kind: .noData, symbol: "chart.pie", title: title, message: message,
+                           actionTitle: "Add expense", actionIdentifier: "spend.add") {
+                model.pendingAdd = .expense
+            }
             .accessibilityIdentifier("spend.empty")
+            if !DartCalendar.isSameMonth(model.now, model.selectedMonth) { ReturnToCurrentMonth() }
+        }
+        .padding(.vertical, Metrics.spacingL)
     }
 }
 

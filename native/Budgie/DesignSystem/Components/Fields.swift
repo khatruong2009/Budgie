@@ -1,5 +1,39 @@
 import SwiftUI
 
+/// A submit can fail on the same field more than once. A new request
+/// scrolls the whole field, including its inline error, into view.
+struct FieldFocus: Equatable, Sendable {
+    let title: String
+    private let id = UUID()
+    init(_ title: String) { self.title = title }
+}
+
+private struct FieldFocusKey: EnvironmentKey {
+    static let defaultValue: FieldFocus? = nil
+}
+
+private extension EnvironmentValues {
+    var fieldFocus: FieldFocus? {
+        get { self[FieldFocusKey.self] }
+        set { self[FieldFocusKey.self] = newValue }
+    }
+}
+
+extension View {
+    func validationFocus(_ request: FieldFocus?) -> some View {
+        ScrollViewReader { reader in
+            self.environment(\.fieldFocus, request)
+                .onChange(of: request) { _, target in
+                    guard let target else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        reader.scrollTo(target.title, anchor: .center)
+                    }
+                }
+        }
+    }
+}
+
 /// Text field in the redesign's field style (REDESIGN_PLAN 4.1): `fieldFill`,
 /// radius 16, a 1pt card-border stroke that turns 2pt accent while focused
 /// (2pt danger with an error), optional 20pt leading symbol, input in
@@ -34,6 +68,11 @@ struct BudgieField: View {
     var accessibilityTitle: String? = nil
 
     @FocusState private var focused: Bool
+    @Environment(\.fieldFocus) private var focusRequest
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    @Namespace private var caption
+    private var numeric: Bool { keyboard == .decimalPad || keyboard == .numberPad }
 
     private static let amountPrefix = TextSpec(face: .gabaritoBold, size: 24, relativeTo: .title2)
     private static let amountValue = TextSpec(
@@ -47,16 +86,34 @@ struct BudgieField: View {
                     .textStyle(.captionStrong)
                     .foregroundStyle(hasError ? BudgieColor.danger : focused ? BudgieColor.accent : BudgieColor.textSecondary)
                     .padding(.leading, 4)
-                    .accessibilityHidden(true)
+                    .accessibilityLabeledPair(role: .label, id: title, in: caption)
             }
             Group {
                 if style == .amount { amountBox } else { textBox }
             }
             .contentShape(Rectangle())
-            .onTapGesture { focused = true }
+            .onTapGesture { if !focused { focused = true } }
             if let error {
-                FieldErrorLabel(error)
+                if style == .amount && !text.isEmpty {
+                    RowOrColumn(spreads: true) {
+                        FieldErrorLabel(error)
+                        Button("Clear amount") {
+                            text = ""
+                            focused = true
+                        }
+                        .textStyle(.captionStrong)
+                        .foregroundStyle(BudgieColor.accent)
+                        .buttonStyle(InlineActionStyle())
+                        .accessibilityIdentifier("field.clearAmount")
+                    }
+                } else {
+                    FieldErrorLabel(error)
+                }
             }
+        }
+        .id(title)
+        .onChange(of: focusRequest) { _, request in
+            if request?.title == title { focused = true }
         }
         .accessibilityElement(children: .contain)
         .accessibilityValue(error.map { Text("Error: \($0)") } ?? Text(""))
@@ -71,22 +128,47 @@ struct BudgieField: View {
                     .frame(width: 20)
                     .accessibilityHidden(true)
             }
-            input.textStyle(.rowTitle)
+            if style == .labeled {
+                // Keep the visible caption tied to its input. The prompt
+                // may be the same on adjacent fields, such as “Any”.
+                input.textStyle(.rowTitle)
+                    .accessibilityLabeledPair(role: .content, id: title, in: caption)
+            } else {
+                input.textStyle(.rowTitle)
+            }
+            if numeric && focused { done }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: style == .inline ? 46 : 52)
         .modifier(FieldBox(radius: Metrics.fieldRadius, focused: focused, error: error != nil))
     }
 
+    private var done: some View {
+        Button("Done") { focused = false }
+            .buttonStyle(InlineActionStyle()).textStyle(.captionStrong)
+            .foregroundStyle(BudgieColor.accent)
+            .accessibilityHint("Dismisses the keyboard")
+            .accessibilityIdentifier("field.done")
+    }
+
     private var amountBox: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(title)
-                .textStyle(.footnoteSemiBold)
-                .foregroundStyle(error != nil ? BudgieColor.danger : BudgieColor.textSecondary)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.top, 8)
-                .accessibilityHidden(true)
-            Spacer(minLength: 0)
+        let layout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return layout {
+            if textSize >= .xxLarge {
+                HStack {
+                    amountLabel
+                    Spacer(minLength: 0)
+                    if focused { done }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    amountLabel
+                    if focused { done }
+                }
+                Spacer(minLength: 0)
+            }
             AmountValueLayout(spacing: prefix == nil ? 0 : 6) {
                 if let prefix {
                     Text(prefix)
@@ -103,6 +185,15 @@ struct BudgieField: View {
         }
         .padding(.horizontal, 16)
         .modifier(FieldBox(radius: 18, focused: focused, error: error != nil))
+    }
+
+    private var amountLabel: some View {
+        Text(title)
+            .textStyle(.footnoteSemiBold)
+            .foregroundStyle(error != nil ? BudgieColor.danger : BudgieColor.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+            .accessibilityHidden(true)
     }
 
     private var input: some View {
@@ -187,6 +278,7 @@ struct FormRow<Content: View>: View {
     var action: (() -> Void)? = nil
     @ViewBuilder var content: () -> Content
 
+    @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .footnote) private var labelWidth = Metrics.formLabelWidth
     var body: some View {
         if let action {
@@ -200,7 +292,11 @@ struct FormRow<Content: View>: View {
     }
 
     private var row: some View {
-        HStack(spacing: 12) {
+        let stacked = textSize >= .xxLarge
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label)
                     .textStyle(FormRowText.label)
@@ -209,22 +305,28 @@ struct FormRow<Content: View>: View {
                     Text(note).textStyle(FormRowText.note).foregroundStyle(BudgieColor.textSecondary)
                 }
             }
-            .fixedSize()
-            .frame(minWidth: labelWidth, alignment: .leading)
+            .fixedSize(horizontal: !stacked, vertical: true)
+            .frame(minWidth: stacked ? 0 : labelWidth, alignment: .leading)
+            .frame(maxWidth: stacked ? .infinity : nil, alignment: .leading)
+            .overlay(alignment: .trailing) { if stacked { icon } }
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let trailingSymbol {
+            if !stacked { icon }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, stacked ? 12 : 6)
+        .frame(minHeight: Metrics.formRowHeight)
+        .modifier(FieldBox(radius: Metrics.fieldRadius, error: error))
+        .contentShape(RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous))
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let trailingSymbol {
                 Image(systemName: trailingSymbol)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(error ? BudgieColor.danger : BudgieColor.textSecondary)
                     .accessibilityHidden(true)
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(minHeight: Metrics.formRowHeight)
-        .modifier(FieldBox(radius: Metrics.fieldRadius, error: error))
-        .contentShape(RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous))
     }
 }
 
@@ -294,8 +396,9 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
             if let actionTitle, let action {
-                PillButton(title: actionTitle, symbol: "plus", filled: true, height: 48, action: action)
-                    .fixedSize(horizontal: true, vertical: false)
+                PillButton(title: actionTitle, symbol: kind == .noResults ? "arrow.counterclockwise" : "plus",
+                           filled: true, minHeight: 48, action: action)
+                    .frame(maxWidth: 280)
                     .accessibilityIdentifier(actionIdentifier ?? "")
                     .padding(.top, 8)
             }

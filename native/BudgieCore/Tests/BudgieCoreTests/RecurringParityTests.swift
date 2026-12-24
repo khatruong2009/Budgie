@@ -27,7 +27,6 @@ struct RecurringParityTests {
             #expect(dates.map { $0.toIso8601String() } == expected.map { $0["iso"].string! }, "\(label) iso")
             #expect(dates.map(\.microsecondsSinceEpoch) == expected.map { Int64($0["us"].int!) }, "\(label) us")
             #expect(dates.map(\.weekday) == expected.map { $0["weekday"].int! }, "\(label) weekday")
-            #expect(dates.map(DartDateFormat.EEEEMMMddyyyy).count == 3)
         }
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The first-launch tour (`onboarding_tutorial.dart`): three swipeable pages,
+/// The first-launch tour (`onboarding_tutorial.dart`): two swipeable pages,
 /// left-aligned (redesign 4.4), Skip at the top right, page dots and a
 /// full-width Continue / Start budgeting button. Shown once, as `MainView`'s
 /// content inside the lock gate (Flutter's `AppPrivacyGate(OnboardingTutorialGate(...))`); Skip and the
@@ -19,10 +19,8 @@ struct OnboardingView: View {
         let body: String
     }
 
-    /// Flutter's copy (`_pages`), except page 1, which adds that voice entries
-    /// are sent to OpenAI (owner-approved wording), and page 3, which names
-    /// Settings (D2: there is no More tab; Settings opens from the gear on
-    /// Home).
+    /// Keep the introduction short. The full voice disclosure belongs
+    /// on every path to the microphone, immediately before recording.
     static let pages: [Page] = [
         Page(
             // Material `account_balance_wallet_rounded`: the bifold wallet
@@ -30,17 +28,12 @@ struct OnboardingView: View {
             symbol: UIImage(systemName: "wallet.bifold.fill") != nil ? "wallet.bifold.fill" : "creditcard.fill",
             eyebrow: "WELCOME TO BUDGIE",
             title: "Your money, made clearer.",
-            body: "Budgie keeps your budget simple and private. Financial data and insights stay on this device unless you choose to export or share a backup. Voice entries are the one exception: your recording is sent to OpenAI to be turned into an expense."),
+            body: "Your budget stays on this device. You choose when to export a file or send a voice entry to OpenAI."),
         Page(
-            symbol: "chart.bar.xaxis.ascending",  // `add_chart_rounded`
+            symbol: "chart.bar.xaxis.ascending",
             eyebrow: "START HERE",
             title: "Track what comes and goes.",
-            body: "On Home, use the add button for income or expenses. Your balance and recent activity update as you go."),
-        Page(
-            symbol: "chart.xyaxis.line",  // `insights_rounded`
-            eyebrow: "EXPLORE WHEN READY",
-            title: "Plan ahead, then look back.",
-            body: "Worth tracks accounts, Goals keeps savings in view, and Spend, Flow, and Settings (behind the gear on Home) help you understand and manage your budget."),
+            body: "Start with an expense or income on Home. Have a CSV or a Budgie backup? You can import it there or in Settings."),
     ]
 
     /// The Continue / Start budgeting label: 17 Bold.
@@ -93,7 +86,7 @@ struct OnboardingView: View {
 
     /// Active 22x8 accent, the others 8x8 on the track colour, 6pt apart,
     /// left-aligned, resized over 150ms linear.
-    /// VoiceOver: one adjustable element, "Tutorial page, n of 3".
+    /// VoiceOver: one adjustable element, "Tutorial page, n of 2".
     private var dots: some View {
         HStack(spacing: 6) {
             ForEach(Self.pages.indices, id: \.self) { index in
@@ -136,11 +129,12 @@ struct OnboardingView: View {
     }
 }
 
-/// One page (`_TutorialPage`): the 116pt feature-card block with the
+/// One page (`_TutorialPage`): the adaptive feature-card block with the
 /// symbol, then eyebrow, title and body, left-aligned and centred as a group
 /// in the pager. Scrolls when large text makes it taller than the pager.
 private struct OnboardingPageView: View {
     let page: OnboardingView.Page
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// Mono 11, +0.18em, secondary.
     private static let eyebrowText = TextSpec(face: .monoMedium, size: 11, tracking: 1.98, uppercase: true, relativeTo: .caption2)
@@ -153,20 +147,23 @@ private struct OnboardingPageView: View {
         GeometryReader { geometry in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    let block = RoundedRectangle(cornerRadius: 34, style: .continuous)
+                    let compact = textSize.isAccessibilitySize || geometry.size.height < 520
+                    let side: CGFloat = compact ? 52 : 88
+                    let block = RoundedRectangle(cornerRadius: side * 0.29, style: .continuous)
                     Image(systemName: page.symbol)
-                        .font(.system(size: 50, weight: .regular))
+                        .font(.system(size: compact ? 24 : 40, weight: .regular))
                         .foregroundStyle(BudgieColor.featureAmount)
-                        .frame(width: 116, height: 116)
+                        .frame(width: side, height: side)
                         .background(BudgieColor.featureFill, in: block)
                         .overlay(block.strokeBorder(BudgieColor.featureBorder, lineWidth: Metrics.borderThin))
                         .accessibilityHidden(true)
                     Text(page.eyebrow)
                         .textStyle(Self.eyebrowText)
                         .foregroundStyle(BudgieColor.textSecondary)
-                        .padding(.top, 34)
+                        .padding(.top, compact ? 12 : 24)
                     Text(page.title)
                         .textStyle(Self.titleText)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(BudgieColor.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, Metrics.spacingM)

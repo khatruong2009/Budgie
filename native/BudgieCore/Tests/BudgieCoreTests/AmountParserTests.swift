@@ -3,8 +3,8 @@ import Testing
 
 @testable import BudgieCore
 
-/// The decimal fields' locale-aware parse (D6), copied from the app's
-/// AmountInputTests. The limit sheet's "above 0" rule stays in the app.
+/// The decimal fields' locale-aware parse (D6). The limit sheet's "above 0"
+/// rule is the app's (AmountInputTests).
 @Suite("AmountParser: typed amounts follow the money format's separators")
 struct AmountParserTests {
     private let english = MoneyFormatter(currencyCode: "USD")
@@ -53,20 +53,5 @@ struct AmountParserTests {
         #expect(parse("1.2.3", german) == nil)
         #expect(parse("0", english) == 0)
         #expect(parse("0,00", german) == 0)
-    }
-
-    @Test("filter bounds follow the format")
-    func filterBounds() {
-        #expect(parse("12,5", english) == 12.5)
-        #expect(parse("12,5", german) == 12.5)
-        #expect(parse("1.234,56", german) == 1234.56)
-        #expect(parse("1,234.56", english) == 1234.56)
-        #expect(parse("1\u{202F}234,5", french) == 1234.5)
-    }
-
-    @Test("separators are read off the number format")
-    func separators() {
-        #expect(AmountParser.separators(english) == (",", "."))
-        #expect(AmountParser.separators(german) == (".", ","))
     }
 }

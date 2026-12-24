@@ -14,7 +14,7 @@
 public enum DartSort {
     /// `Sort._INSERTION_SORT_THRESHOLD`: ranges with `right - left` up to
     /// this use insertion sort.
-    public static let insertionSortThreshold = 32
+    private static let insertionSortThreshold = 32
 
     /// Dart `list.sort(compare)`. `compare` returns a negative number, zero
     /// or a positive number, like Dart's `Comparator`.

@@ -1,5 +1,3 @@
-import Foundation
-
 /// Why a tag or rule edit was refused. Nothing changed.
 public enum CategorizationEditError: Error, Hashable, Sendable {
     /// The trimmed tag name is empty (categorization_provider.dart:59). The
@@ -46,10 +44,6 @@ public enum CategorizationEditError: Error, Hashable, Sendable {
         case .ruleNotFound: "This rule no longer exists"
         }
     }
-}
-
-extension CategorizationEditError: LocalizedError {
-    public var errorDescription: String? { message }
 }
 
 /// The fields of a Dart `CategorizationRule` (categorization_rule.dart:19-31)
