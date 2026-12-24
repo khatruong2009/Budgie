@@ -60,7 +60,7 @@ MUST: the Swift app and widget use exactly these values. Changing a widget
 | D9 | Real preferences | `flutter.themeMode` (String `light`/`dark`/`system`), `flutter.onboarding_completed` (Bool) | read/write same keys |
 | D10 | Legacy starting balances | `flutter.starting_assets`, `flutter.starting_liabilities` (Double) | read-only, never removed (Dart behaviour, section 8.4) |
 | D11 | Insight prefs | `flutter.local_insights_dismissed_v1` (StringList), `flutter.local_insights_snoozed_v1` (String JSON) | read and written by the Insights section on Flow, exactly as Flutter (PARITY_GAPS) |
-| D12 | Widget data | App Group suite: `cashFlow` (Double), `cashFlowMonth` (String `yyyy-MM`), no prefix; Swift also writes `budgieHideBalances` (Bool, Flutter never reads it) | written after every verified transactions save and after load; the hide flag also on every Hide balances change |
+| D12 | Widget data | App Group suite: `cashFlow` (Double), `cashFlowMonth` (String `yyyy-MM`), plus native `budgieHideBalances` and `budgieCashFlowFormat` | see §11.1 for refresh timing and compatibility |
 | D13 | Permissions | Face ID consent, notification state (none requested) | carried by iOS; `NSFaceIDUsageDescription` kept verbatim |
 | D14 | Placed widgets, quick actions | SpringBoard | preserved by keeping kinds and types (section 11) |
 
@@ -417,7 +417,8 @@ Mirror of Dart `PersistenceStatus`:
   definition and its rename cascade (`categories`, `transactions`,
   `categoryBudgetLimits`, `recurringTransactions`, `categorizationRules`,
   only those that changed) together; on failure all of them are flagged.
-- The widget's `cashFlow` is updated only after a verified transactions save.
+- The widget only reflects verified transaction and display-format changes.
+  Privacy follows the Hide balances switch even after a failed write (§11.1).
 
 ---------------------------------------------------------------------------------
 
@@ -450,17 +451,27 @@ error; it never proceeds without the copy.
 
 ### 11.1 Widget
 
-The existing `BudgetWidgets.swift` is reused verbatim where possible (same
-kinds, families, display names, `Link`/`widgetURL`s, USD formatting). Contract:
-App Group keys `cashFlow` (Double) and `cashFlowMonth` (`%04d-%02d`), written
-by the app as the current calendar month's income minus expenses (Dart
-`_syncWidgetCashFlow`, `transaction_model.dart:311-337`), followed by
-`WidgetCenter.shared.reloadAllTimelines()`.
+The widget kinds, families, display names and URLs stay unchanged. The app
+continues to write `cashFlow` (Double, income minus expenses for the current
+calendar month) and `cashFlowMonth` (`%04d-%02d`). Flutter readers can ignore
+both optional native keys below.
 
-`BudgetVoiceAdd` stays registered (removing it would blank placed widgets);
-its `budgetapp://voice-add` opens the voice recording sheet (Phase 4), so the
-gallery text "Speak a transaction and review it before saving." is true
-again.
+- `budgieHideBalances` (Bool) masks the value in both widget timelines. When true, a timeline entry holds dots and a neutral sign. The
+  original numeric key is still a local cache. Masking does not encrypt it.
+- `budgieCashFlowFormat` is a property-list dictionary. It contains `amount`
+  (Double), `month` (String), `currency` (String) and, when explicitly selected,
+  `locale` (String). These display preferences mirror the verified app settings.
+  Both amount and month must match the legacy fields. A missing or mismatched
+  dictionary shows a neutral number without a currency symbol. Both paths
+  keep two decimals below one unit and treat less than half a cent as zero.
+  A new calendar month shows zero until a refresh. The app and widget use the same
+  `MoneyFormatter`, including the en_US fallback for an unset locale.
+
+The app refreshes this cache on launch, reporting month rollover and after
+verified writes to transactions or settings, including retry. WidgetKit is
+asked to reload timelines. Masking changes are mirrored immediately, even
+while a save needs a retry. No key in the financial store or Flutter
+preferences changes. Voice Add opens the disclosure before recording.
 
 ### 11.2 Quick actions and deep links
 

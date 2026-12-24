@@ -51,9 +51,19 @@ in its own `NavigationStack`: Home (`dollarsign.circle`), Worth
 (`chart.line.uptrend.xyaxis`), Goals (`flag`), Spend (`chart.pie`), Flow
 (`chart.bar`). Tab roots hide the navigation bar and draw a `BudgieHeader`;
 pushed pages keep the system bar and back gesture. Settings is pushed from
-the gear in the Home header; Recurring is a row under Settings > Data; the
-month's transaction list (Transactions) is pushed from Home's "SEE ALL".
-Goals is `GoalsView` (see "Goals" below).
+the gear in the Home header. Recurring is available under Settings >
+Personalization and from the forecast breakdown. Home and Flow push the
+same searchable Transactions page with different starting dates.
+
+Home, Worth and Goals reserve an opaque action band above the native tab
+bar. In a wide rail layout they reserve a separate column. The main action
+has a visible verb in the band, with an independent microphone on Home.
+An empty page offers the action inline once. Row titles use 16pt Gabarito
+and supporting text starts at 13pt, scaled by Dynamic Type. Transaction
+rows move amounts below the text when they need more width. Numeric
+labels keep their sign, currency code and digits together on one line.
+Home, Flow and Transactions show a net within half a cent of zero as
+an unsigned zero. The underlying ledger retains the original precision.
 
 Pages are pushed with a `NavigationLink` or `navigationDestination(item:)`,
 never `navigationDestination(isPresented:)`. With `isPresented` the stack
@@ -64,9 +74,11 @@ updates the navigation bar, which the client reads again, so under
 XCUITest the first SEE ALL push re-rendered its page about 200 times a
 second for up to a minute (budgie-uia.55).
 
-An `UnsavedChangesBanner` (danger strip, white content, "Some changes are
-not saved to this device yet." + "Retry" calling `model.retrySaves()`) sits
-above the tabs whenever `model.hasUnsavedChanges`; it never hides data.
+While `model.hasUnsavedChanges`, the tab content moves down to make room
+for `UnsavedChangesBanner`. The red strip reads "Some changes are not
+saved to this device yet." and has a separate Retry button that calls
+`model.retrySaves()`. At accessibility sizes the status reads "Unsaved
+changes". VoiceOver retains the full explanation.
 `model.pendingAdd` (from quick actions, widget, deep links) opens the add
 sheet preset to income or expense, or (`.voice`) the voice flow, over the
 current tab, once the data is
@@ -103,27 +115,34 @@ tap was aimed at the card (e.g. its Add button) and is ignored.
 - Header: logo, month pill (`DartDateFormat.yMMMM(model.selectedMonth)`),
   Settings gear. The pill opens a panel with a year stepper (D13) and a
   five-row month drum always bound to `model.selectedMonth`.
-- Hero: "CASH FLOW", `format(abs(income - expenses))` with a forward-rolling
-  odometer (900 ms; none under Reduce Motion; plain "••••" when balances
-  are hidden), "$X in · $Y out", SAVED / SHORT THIS MONTH / BREAKING EVEN.
-- Spend gauge (spent / income), Income and Expenses chips with deltas vs
-  the previous month (`HomeSummary`), the safe-to-spend card and its
-  breakdown sheet (`SafeToSpend.calculate(... month:, asOf: model.now,
-  wallClock: model.now ...)`).
-- Budgets (`model.budgetOverview(forMonth:)`): rows by spent desc with
-  status colours, EDIT and "Add a budget" pickers, and the limit sheet
-  (`setBudgetLimit` / `removeBudgetLimit`, awaited before dismissing).
-- Recent activity: the 3 newest rows across all months (`ledger.recent`),
-  "See all" pushes Transactions. A row opens its edit form (`HomeSheet.edit`),
-  as SEE ALL's rows do, with a light haptic.
-- The FAB opens the form (expense, with its Expense / Income switch); a
-  FAB long-press opens
-  the quick-expense category sheet. Above the FAB, centred on it and 12pt
-  clear of it, a 44pt mic FAB (`GlowFab`, `mic.fill`, VoiceOver "Add by
-  voice", identifier `home.voice`) sets `model.pendingAdd = .voice`, so it
-  takes the same path, gate and one-voice-flow guard as the quick action,
-  link and widget. The scroll content clears both buttons (130pt: 20 + 54 +
-  12 + 44).
+- After a verified empty load, Home offers a one-tap expense, income, voice,
+  a category limit and a direct route to the CSV and backup pickers. An
+  empty historical month offers a return to the current month. A load
+  failure, unreadable rows, pending writes or a restore do not qualify.
+- The hero pairs a signed two-decimal cash flow amount with a compact
+  spent/kept ring. It names a surplus, shortfall or actual break-even
+  month. Floating-point noise below half a cent reads as zero. Amounts
+  settle in 380 ms, immediately with Reduce Motion or an accessibility
+  text size. VoiceOver reads one final value. The chips open six calendar months of exact amounts,
+  distinguish no entries from zero, and avoid a percentage with no base.
+- The estimate keeps Flutter’s full-timestamp cutoff at the beginning of
+  the effective day. Its card shows the total and daily allowance to
+  cents, names the remaining days or closed month, and gives the cutoff
+  time and count when entries are excluded. The sheet explains the reserve
+  and opens the excluded rows with time, type, category and amount. Each row opens the normal transaction editor. The
+  cutoff advances with `model.reportingDay`, including within a month.
+  Upcoming recurring bills links to the existing schedule list.
+  A 44pt Close target (`safe.close`) also dismisses the detail at any
+  text size.
+- When there are more than two limits, Home initially shows the highest
+  used shares. Pairs stack at XX Large. Expansion restores the full
+  spending order. The picker,
+  edit and add paths remain available. The limit sheet scrolls, expands
+  for short screens or large type and confirms removal.
+- Recent activity uses the newest three rows across all dates. Tapping
+  edits. See all starts at the named month. Long-press Add for quick
+  expense categories. The microphone follows the same disclosure as
+  the quick action, link and widget.
 - The settings gear keeps its 36pt glyph slot but its tap area is 44 x 44pt
   (the label's frame and content shape, centred on the glyph).
 - UI-test identifiers: `home.monthPill`, `home.monthPanel.prevYear`,
@@ -141,14 +160,34 @@ Card-styled sheet. Fields: type toggle (Expense/Income), Amount (validated
 on Add/Update: "Amount is required" / "Please enter a valid number" /
 "Amount must be greater than 0"; Dart `double.tryParse` forms plus the
 locale decimal separator; non-finite rejected), Description (trimmed;
-empty saves "Transaction"), Category, Date, Tags (when any exist). Date semantics match the Flutter form: a new transaction's date is
+empty saves "Transaction"), Category, Date and Tags (when any exist).
+As in the Flutter form, a new transaction's date is
 `model.now` (with time) unless the user picks a day, stored as
 `calendar.date(y, m, d)`; editing keeps the stored date unless a new one is
-picked. Categorisation rules apply on every Amount/Description edit
-(`model.suggestion`). Add/Update await the write; a failure shows the
-Retry toast, an add outside the selected month shows "Added to <Month>".
-Edit mode offers Delete (confirm). "Make this recurring" turns the sheet
-into the recurring form.
+picked. The first three categories for the chosen type in the user’s
+order appear just below Category as shortcuts for new manual entries.
+The selected category wraps in its row. The footer repeats it alongside
+the full date with a date-picker action. A pinned footer limits the
+duplicate name to two lines.
+VoiceOver always reads it in full. Fields and actions scroll together
+on short screens or at large sizes. Scrolling the form dismisses the
+keyboard to uncover more fields. The scrollbar flashes on opening unless
+Reduce Motion is on. No fade covers the tags above the footer.
+Add expense, Add income and Update use the accent. A substantial unsaved
+draft blocks swipe dismissal and asks before discarding. Save waits for verification. A failure closes the form
+and leaves the mutation in memory for Retry. A verified add outside the
+selected month shows its destination. See Toasts for the in-month receipt.
+
+The matcher still runs on amount and description edits. `EntryRuleSelection`
+tracks overrides separately for category and tags. A quick category and
+the two fields of an existing record start protected. A rule can fill
+untouched fields. The form shows the rule, its category and its proposed
+tags, including when applying it would clear tags. Long tag names wrap.
+Undo and Apply rule let the user accept or reverse a suggestion. The form
+explains a necessary category reset after a type switch. When a category
+belongs to both types, only the visible choice can carry over. Each type
+remembers its own manual correction. An edited transaction can be deleted
+with confirmation or used as a schedule draft.
 
 Prefill mode (`.prefill(VoiceDraft)`, the confirmation after a voice entry;
 Flutter's `prefill`): an add seeded from the draft. Type, description and
@@ -158,36 +197,20 @@ field empty, so Add says "Amount is required"); the date is the draft's
 exact value, time of day included, saved as is unless the user picks a day
 (then midnight of that day). A draft category that is not in the active
 picker list is kept as an extra menu row and saved, as Flutter keeps and
-saves a prefill category. The categorisation rules run once as the form
-opens, on the draft's raw amount: the first matching rule whose category is
-active for the type sets the category and replaces the tags (duplicates
-collapse); a later type switch drops those tags, and switching back to the
-draft's type restores the draft's category (as an edit restores its
-record's). The title stays "Add Expense" / "Add Income", the type toggle
-stays, "Make this recurring" is hidden, and the sheet cannot be swiped away
-(Flutter: `barrierDismissible: false`); Cancel and Add still close it.
+saves a prefill category. The first suggestion uses the raw voice amount
+before rounding. Edits recheck the match and preserve manual corrections.
+A type switch uses a compatible category or the new type's fallback, then
+looks for a match of that type. The prefilled form allows changing the
+type, hides “Make this recurring” and blocks swipe dismissal. Cancel asks
+before discarding edits. Add remains an explicit action.
 
-Layout (redesign, archive/REDESIGN_PLAN 4.1). Everything through "Make this
-recurring" fits above the decimal pad on a 874pt-tall phone (iPhone 17
-Pro) at the default text size, without scrolling; shorter phones and large
-text scroll, with a 44pt fade at the bottom of the scroll area while more
-is below. Top to bottom: grab handle; title row (`FormTitleRow`: the title
-22 ExtraBold, the 176 x 32 Expense / Income `SegmentedPills` on the right,
-stacked under the title when both do not fit, through `RowOrColumn` so the
-audit and VoiceOver follow them across sizes); Amount (`BudgieField`
-`.amount`: 64pt, "Amount" inside at the top left, the currency symbol and
-the 36pt figure right-aligned, autofocused); Description (`.inline`, 46pt);
-Category (`CategoryMenuRow`: a `FormRow` whose `Menu` holds an inline
-`Picker` over the same categories the wheel had, in the same order, so the
-menu checks the selection; one button "Category", value the name,
-`form.category`); Date (`DateTile`, opens `DayPickerSheet`); Tags
-(`FormRow` with "Optional", 34pt chips: selected accent 13% with bold
-accent text, unselected outlined); Delete Transaction (edit only). The
-footer is pinned above the keyboard: a hairline, Cancel (outlined) and
-Add / Update (50pt capsules, `expenseFixed` / `incomeFixed` with a white
-label, spinner while saving), then "Make this recurring". The recurring
-form uses the same title row, Amount, Description and Category row, and
-keeps its pattern and day wheels.
+The title and type selector reflow. Date rows switch to a column when
+needed. Numeric inputs provide Done. Invalid fields receive focus and an
+announcement. An invalid nonempty amount also offers Clear amount, which
+keeps the keyboard focused for the replacement. The action stack scrolls
+with the fields at accessibility
+sizes or in compact height. On other phones the action area stays above
+the keyboard. The recurring form keeps its pattern and day wheels.
 
 ## Sheets, dialogs and empty states (redesign)
 
@@ -202,14 +225,12 @@ keeps its pattern and day wheels.
   sideways or changes its width (the Duo in Book puts it in the leading
   half), its content ignores taps for 0.8s, so a tap meant for the scrim
   can't pick a row that moved under it.
-- Floating action buttons (`floatingActionInset`): over the page,
-  bottom-trailing, 20pt in, above a bottom tab bar. Beside the 27.1 rail
-  (`toolbarVerticalEdge` set, on the Duo) they never cover content: in
-  regular width (Open, Book) a column on the trailing edge narrows the
-  page; in compact width (Closed) a band along the bottom, in the page
-  background, holds them side by side (Home's mic left of add). A fold
-  that changes the placement plays the FAB's entry again (none with Reduce
-  Motion).
+- `floatingActionInset` reserves an opaque bottom row above the tabs.
+  The primary action uses a labeled pill and Home places the 48pt mic
+  to its right with a 12pt gap. In regular width with a vertical rail
+  (`toolbarVerticalEdge` on iOS 27.1+) the controls use a trailing
+  column. A change in placement replays the entrance unless Reduce
+  Motion is on.
 - Dialogs: `budgieDialog` cards over the `scrim` token, one plain drop
   shadow for every dialog (the glow API is gone); title in `sheetTitle`;
   fields on `fieldFill`; Cancel outlined in `textPrimary`, the primary
@@ -228,43 +249,55 @@ The extension cannot use `BudgieColor`: a private palette in
 `BudgetWidgets.swift` repeats the token values and follows the widget's
 colour scheme; the container background is `card` (`#FBF9F4` /
 `#11151C`). Quick actions (small): the logo (18pt) and the month's cash
-flow in whole units (system monospaced 13 SemiBold; `income`, `danger`
+flow in whole units (two decimals for nonzero amounts below one unit,
+system monospaced 13 SemiBold, `income`, `danger`
 when negative, bullets when balances are hidden) over two equal buttons
 (radius 14, `incomeFixed` / `expenseFixed`, white 14 Bold "Income" /
 "Expense"), linking to `budgetapp://add-income` / `add-expense`. Voice add
 (small): a 52pt accent circle with the mic in `onAccent`, the same cash
 flow text top-trailing (omitted when none is stored), "Speak a
-transaction" and "Budgie". Kinds, families, timelines and App Group keys
-are unchanged. The extension does not bundle Gabarito or Spline Sans Mono,
+transaction" and "Budgie". If the balance cannot fit beside the microphone
+at its natural size, it gets the full width with a 34pt microphone below.
+Both use the same formatted balance. The
+legacy keys, widget kinds, families and links are unchanged. New optional
+currency metadata and neutral fallback are described in MIGRATION_SPEC §11.1.
+The extension does not bundle Gabarito or Spline Sans Mono,
 so it uses the system fonts.
 
-## Transactions (SEE ALL; Flutter `transaction_page.dart`)
+## Reporting month and transaction search
 
-Month chip strip (months with data, newest first; page-local selection),
-monthly summary card, rows of the selected month grouped under pinned
-`yMMMd` day headers, each day one card of rows like Home's Recent activity
-(the category's tile, the amount signed: + income in `income`, - expenses
-in `textPrimary`). Tap to edit (D7), swipe left to delete with a
-"Delete Transaction" confirmation. Reads `model.ledger` only.
+Home, Spend and Flow use the same reporting month. It starts with the
+current month on launch. Home and Spend change it explicitly. Flow uses
+it as the end of the chart window. At rollover, a dashboard showing the
+previously current month follows the clock. A historical selection stays
+put, even if the last entry in it is deleted. Worth snapshots and goal
+deadlines are independent.
+
+The Home and Flow previews say “Latest across all dates” and open the
+selected entry for editing. See all from Home starts with the reporting
+month, including an empty month. See all from Flow starts on All dates.
+Both open the [same ledger](#transactions-from-home-and-flow).
+Search filters belong only to the pushed page and never change a tab.
 
 ## Spend (spec archive/full-app/04 section 1.1; Flutter `category_page.dart`)
 
-`SpendView` (`Views/Spend/`), titled "Categories". Its month is local to the
-tab (never `model.selectedMonth`): the newest month with any transaction,
-re-resolved with `SpendMonth.resolve` on every ledger change; a month that
-loses its last row falls back to the newest and clears the slice and the
-expanded tail. `CategoryBreakdown.build` runs once per render from the
+`SpendView` (`Views/Spend/`) uses the reporting month above. Changing it
+clears the slice and expanded tail. `CategoryBreakdown.build` runs once per render from the
 ledger's month summaries (no transaction scan).
 
-- Header: `BudgieHeader` with a `MonthPill` (`MMMM`, hidden with no
+- Header: `BudgieHeader` with a `MonthPill` (`yMMMM`, hidden with no
   months). The pill opens `SpendMonthSheet`: card fill, 26pt top corners
   with the border along the top only, 40x4 grabber, "Select month", one
   56pt row per month with data (`yMMMM`, newest first, the list capped at
   320pt), the selected row accent with a check. Picking closes the sheet
   and clears the slice and tail. Haptics: light (pill), selection (open),
   selection (pick).
-- Empty states: "No Expenses Yet" (no months) and "No Expenses" (the
-  month's expense total is 0; the pill stays), `chart.pie`.
+- The Share view offers Add expense when empty and a way back to this
+  month for a past or future selection. Limits shows all budgeted categories,
+  including those with zero spending. A separate list shows spending in
+  active categories without a limit. Each row opens its limit editor.
+  The month pill moves below the title when space is tight. The header
+  and selector scroll with the page at larger sizes and in landscape.
 - Donut (`DonutChart`, 240pt, D16 `Canvas` from `DonutGeometry`): the
   accent glow is a filled blurred circle behind the ring, so it tints the
   band inside it and the gaps; the centre disc is the page background.
@@ -276,16 +309,19 @@ ledger's month summaries (no transaction scan).
   slice's name, value and percent. VoiceOver: one adjustable element,
   "Spending by category", valued "Spent $X, up 12% vs August" or
   "<name>, <amount>, <percent>"; swipe up/down selects slices.
-- List (`GlowListCard`): up to six ranked rows (tile in the rank colour
-  with the active category's icon by exact name, else the grid; name;
-  `Record.subtitle(money:)`; whole-unit amount; a 6pt bar against the
-  largest category), the selected slice's row tinted (200 ms), then
-  "N more categories" (expands in place) or "Show less". Row taps play a
-  light impact; a category row pushes `CategoryTransactionsView`.
+- The first six ranked rows retain the category icon and rank colour.
+  The amount shows cents. Each 6pt track and percentage use the category
+  share of the month’s full spending. The grouped tail uses the same
+  denominator. A second line distinguishes no limit, exactly at limit,
+  remaining money and overage. Tap a row for its transactions, or expand
+  the tail to see all categories. Accessibility text moves the donut
+  explanation outside the plot.
 - Drill-in (`CategoryTransactionsView`): system back bar with the
   category as title, the tinted "TOTAL SPENT" card (two decimals, text
-  glow, `MMMM yyyy` and count pills, 56pt tile), "TRANSACTIONS", then the
-  month's expense rows of that exact category name, newest first. Rows tap
+  glow, `MMMM yyyy` and count pills, 56pt tile at standard sizes),
+  "TRANSACTIONS", then the month's expense rows of that exact category
+  name, newest first. The summary and rows scroll together so enlarged
+  amounts never compete with the first row for space. Rows tap
   to edit and swipe to delete (awaited, then "Transaction deleted" or the
   save-failed toast). Colour and icon follow the category's current rank;
   with no rows left it shows "No Transactions" under the card.
@@ -300,45 +336,31 @@ ledger's month summaries (no transaction scan).
 `CashFlowMath` (no transaction scans); money through `model.moneyFormatter`
 (Hide balances masks amounts and badges, never percentages or shapes).
 
-- Header: `BudgieHeader("Cash flow")` with a `MonthPill` showing the chart
-  range (`CashFlowMath.rangeLabel`, default 6 months; page `@State`, not
-  persisted). Tap: light haptic, range sheet ("CHART RANGE", rows 3 / 6 /
-  12 months, selected accent/bold with a check; a pick gives a selection
-  haptic and closes). The range drives only the bars and the metric strip;
-  the month is `model.selectedMonth` (read-only here).
-- Page order (horizontal padding 20): header, 24, metric strip, 16,
-  `FlowInsightsSlot` (the Insights section below; nothing and so 32pt when
-  there are no cards), 16, net cash flow, 16, year over year, 16, 12-month trend, 16,
-  "Transactions" / "SEE ALL", 12, preview.
-- Metric strip: equal-height chips (radius 22, padding 16): AVG SAVED / MO
-  (`avgSavedText`) and SAVINGS RATE (`savingsRateText`), income colour when
-  >= 0, danger otherwise; values wrap, no scaling.
-- Net cash flow: custom layout (D16) from `CashFlowMath.barLayout` for the
-  card's inner width: 190pt band, baseline at 116 (primary @12%), columns of
-  `barWidth` spaced like `spaceAround`, bars radius 10; the selected month
-  saturated with a glow (blur 20, .6) and its `badgeText` capsule 30pt above
-  the bar; `MMM` labels in the bottom band. A column (the whole 190pt) tap:
-  light haptic, month detail sheet (`CashFlowMath.MonthDetail`: bar-chart
-  tile, `yMMMM`, Income / Expenses tiles, net row). Empty window: "No cash
-  flow data yet." No bar animation (Flutter has none).
-- Year over year: `CashFlowMath.yearOverYear` rows (Income, Expenses) with
-  delta labels and two 12pt `GlowProgressBar`s each (800ms fill, instant
-  under Reduce Motion), legend "This year" / "Last year".
-- 12-month trend: `TrendLine`, a custom `Path` through
-  `CashFlowMath.trendPoints` with `trendControlPoints` (fl_chart's exact
-  cubic), 9pt accent @40% underlay, 3pt accent line, dashed zero line on top
-  (fl_chart `extraLinesOnTop`), a 5pt #F2F2FA dot on the last point
-  overhanging the plot edge; no fill, grid or axes. A data change animates
-  150ms linear (none under Reduce Motion). Self-contained so it can become
-  Swift Charts.
-- Preview: `ledger.recent(3)` rows (category icon on an income or accent
-  tile, description, "category · MMM d", signed amount); a row or the empty
-  card ("No transactions recorded yet.") pushes `FlowTransactionsView`, as
-  does "SEE ALL".
-- VoiceOver: each bar is a button "September 2026, net +$3,158" (selected
-  trait on the current month); chips read "Average saved per month" /
-  "Savings rate" with the value; YoY rows read the delta; the trend reads
-  "12-month net trend, From <month>, <net>, to <month>, <net>".
+- With no transactions a short explanation and Add transaction replace
+  the charts. Otherwise the picker chooses up to 3, 6 or 12 months with
+  entries, default 6. The summary states the actual count, both endpoint
+  years and the reporting cutoff. Only the metric strip and bars use this
+  range. The average divides by the count of active months. When no month
+  qualifies, the page explains that rather than displaying zero metrics.
+- The two metrics stack at larger sizes. The leading insight precedes
+  net cash flow. When more exist, one button expands the other cards.
+- The custom bar plot uses `CashFlowMath.barLayout` and its original
+  baseline. Each column includes the year and is at least 44pt wide.
+  Longer series scroll horizontally. Accessibility sizes use a stack of
+  labelled amounts instead. Each opens the exact month detail sheet.
+  The sheet has a Close button (`flow.monthDetail.close`) beside its title
+  and removes the decorative tile at accessibility sizes.
+- Income and expense comparisons use year and amount labels directly on
+  each series. The prior-year fill has a dedicated contrast token. A
+  missing month shows “No entries” and omits the comparison delta.
+- The trend still uses twelve consecutive calendar months and the
+  `CashFlowMath` curve, with gaps drawn at zero. All Flow and Worth trend
+  lines limit the vertical tangent to half of the smaller adjacent change
+  and flatten at a reversal, keeping each segment between its two actual
+  values. View monthly amounts
+  lists each signed net or “No entries”. VoiceOver also reads the dates
+  and amounts of the endpoints. Motion follows Reduce Motion.
+- Preview rows edit the selected entry. See all opens all dates.
 - Accessibility identifiers: `flow.rangePill`, `flow.range.3|6|12`,
   `flow.metric.avgSaved`, `flow.metric.savingsRate`, `flow.netCashFlow`,
   `flow.bar.<yyyy-MM>`, `flow.yoy`, `flow.trend`, `flow.preview.row`,
@@ -349,8 +371,7 @@ ledger's month summaries (no transaction scan).
 `FlowInsightsSlot` (FlowView.swift) and `InsightCard` (InsightCard.swift);
 cards from `model.insights` (BudgieCore `InsightEngine`, limit 3).
 
-- Section (padding 20): `SectionHeader("Insights")`, 12, the cards 10
-  apart, 8, "Calculated privately on this device · Not financial advice"
+- The section starts with one insight, offers expansion and ends with "Calculated privately on this device · Not financial advice"
   (caption, text tertiary, no inset). No cards: the slot takes no space.
 - Card: plain `GlowCard` (no tap): 40pt `IconTile` in the severity colour
   (urgent danger, warning warning, positive income, info accent), 12, a
@@ -396,49 +417,25 @@ cards from `model.insights` (BudgieCore `InsightEngine`, limit 3).
 - Accessibility identifiers: `flow.insights` (section), `flow.insight.card`
   and `flow.insight.menu` (each card), `flow.insight.snooze`,
   `flow.insight.dismiss`.
-## Flow: all transactions (Flow "SEE ALL"; Flutter `_TransactionsDetailPage`)
+## Transactions from Home and Flow
 
-`FlowTransactionsView`, pushed from Flow (system back). Every transaction,
-newest first, filtered by `TransactionFilter` (all conditions ANDed).
+The common ledger keeps Search descriptions visible when scrolling, with
+the year, date scope and Filters nearby. At accessibility sizes, the
+shorter Search prompt and keyboard dismissal icon leave space for the query.
+All dates clears only dates.
+Filters opens type, category, optional tags, inclusive custom dates and
+minimum and maximum amount. Active choices can be removed individually.
+Clear filters resets the query, dates and all other criteria. A missing
+result provides the same recovery action.
 
-- Navigation bar: 'Transactions' (sectionHeader) beside the back button
-  and, when any month has data, the month pill (`MMMM` of
-  `model.selectedMonth`) trailing; the list scrolls under the bar. The pill
-  opens 'SELECT MONTH' (`yMMMM` rows of `ledger.availableMonths`, list
-  capped at 320pt). A pick calls `model.selectMonth` and
-  `filter.limit(toMonth:calendar:)` (From/To = the month's first and last
-  day, D6 fix). While `filter.isLimited(toMonth:calendar:)` is false the
-  pill is dimmed and no month is ticked.
-- Filters card: 'Filters' + 'RESET' (only while `filter.isActive`; clears
-  every filter and the amount text). Search field (description only, D8;
-  hint 'Search descriptions'; a minus button clears it while the trimmed
-  query is non-empty). Type pills 'All' / 'Income' / 'Expense' (compact,
-  left-aligned). Category button ('All categories' or the name) opening
-  'SELECT CATEGORY' ('All categories' + `ledger.categoryNames`). Tag chips
-  ('All tags' + `model.tags` in provider order; tapping the selected tag
-  clears it) when tags exist. From / To buttons ('Any date' or `MMM d`)
-  opening the day picker (2000-01-01 to Dec 31 of now.year + 10; the other
-  bound moves when crossed). Min / Max amount fields (decimal pad, floating
-  label, base-currency prefix while floated; parsed by `AmountInput.parse`
-  with the money format's separators, 0 and up, D6).
-- Results: 'Results' + "{matches} of {all}", pills 'Income ...', 'Expenses
-  ...', 'Net ...' over every match, then one list card of rows (tile,
-  description, "{category} · {MMM d}", signed amount). 50 rows at first;
-  while more match, "Showing N of M matches" and 'Load more transactions'
-  (+50). The count resets to 50 only when the filter signature changes.
-  Empty: 'No transactions match these filters.' / 'No transactions have
-  been recorded yet.'
-- Rows (D7): tap opens the edit form; swipe left (or the VoiceOver Delete
-  action) confirms "Delete Transaction" and awaits `deleteTransaction`.
-- Rows are keyed by transaction id and built lazily (`LazyVStack`); each
-  row's card slice takes no touches. The filtered rows and summary are
-  cached per filter + `ledgerRevision`. Money goes through
-  `model.moneyFormatter` (Hide balances masks rows and pills).
-- UI-test identifiers: `flow.all.month`, `flow.all.search`,
-  `flow.all.type`, `flow.all.category`, `flow.all.from`, `flow.all.to`,
-  `flow.all.min`, `flow.all.max`, `flow.all.reset`, `flow.all.count`,
-  `flow.all.empty`, `flow.all.row`, `flow.all.showing`,
-  `flow.all.loadMore`, `flow.all.option` (sheet rows).
+`TransactionFilter` combines conditions with AND, including the existing
+UTF-16 description match. Summaries include every match, including rows
+beyond the current page. Results are grouped under pinned calendar days,
+newest first. Load more adds 50 and a changed filter resets the page size.
+Tapping a row opens its editor. Swiping left or using the VoiceOver
+Delete action requires confirmation. The result set and totals depend
+only on the filter and ledger revision. Editing never changes the scope.
+`model.moneyFormatter` respects Hide balances in rows, totals and chips.
 
 ## Worth (spec archive/full-app/05; Flutter `net_worth_page.dart` `NetWorthPage`)
 
@@ -447,15 +444,15 @@ queries on `model.data`; every mutation is an awaited `AppModel` call
 (failure: the save-failed toast). Money through `model.moneyFormatter`
 (Hide balances masks the hero, legend, row amounts, hover card and the
 delta pill's amount; never percentages, share labels, the chart shape or
-the editor's prefill).
+the category names). Saved editor amounts require a deliberate reveal.
 
 - Empty (`!model.hasNetWorthEntries`): `BudgieHeader("Net worth")`, then 56
   below a card with a 56pt accent trend tile, "No net worth accounts yet",
   "Create your first asset or liability to start tracking net worth over
-  time." and a filled 48pt "Add account" pill. The FAB shows too.
+  time." and a single “Add account” action.
 - Page order: header, month strip, hero (padding 24, 16, 24, 0), 24, growth
   card, 16, split card, 24, toggle, 16, accounts (horizontal padding 20),
-  96 bottom clearance for the FAB.
+  followed by the reserved account action area.
 - Month strip (D13): the shared `MonthStrip` over
   `model.netWorthAvailableMonths`, bound to `model.selectedNetWorthMonth`; a
   tap ticks and awaits `model.selectNetWorthMonth` (also for the selected
@@ -465,7 +462,9 @@ the editor's prefill).
   currency, D6) with a green (>= 0) / rose text glow at .35; VoiceOver
   "Net worth -$1,234.56". Delta pill (`NetWorthText.deltaPill`) when
   `netWorthChange(forMonth:)` is non-nil.
-- Growth: `SegmentedPills` mono 6M / 1Y / ALL (`NetWorthGrowthRange`,
+- Growth shows the date range through the latest update, independent of the
+  selected balance month. Max explains the 24-point limit. Older updates
+  grouped by month are identified. `SegmentedPills` uses 6M / 1Y / Max (`NetWorthGrowthRange`,
   default 1Y, page state) over `netWorthHistory(limit: 24)` oldest first;
   a Canvas plot drawn like fl_chart: `NetWorthChartScale.growth`, index x
   (`points`), grid at `gridLines`, 9pt glow + area gradient from the
@@ -482,12 +481,14 @@ the editor's prefill).
   state, default Assets; the FAB adds on the active side.
 - Accounts: `netWorthEntries(forMonth:type:)` rows in a `GlowListCard`
   (`NetWorthAccountIcon` symbol on a 44pt tile tinted by type, name,
-  `NetWorthText.rowShare`, whole-unit amount, `rowChange` coloured by
+  `NetWorthText.rowShare`, exact amount, `rowChange` coloured by
   `changeIsFavorable`, 6pt share bar), or "No assets tracked for March
   2026." Tap: light haptic, opens the editor for the selected month.
-  Context menu: Edit Balance (the same editor), View History (pushes
+  The visible History button sits alongside the date of the snapshot that
+  supplied the amount, even when carried forward. A long press still offers
+  Edit Balance (the same editor), View History (pushes
   `AccountHistoryView(entryID:)`), Delete Account ("Delete account?",
-  `NetWorthText.deleteAccountMessage`, Cancel / Delete, plain role);
+  `NetWorthText.deleteAccountMessage`, Cancel / destructive Delete).
   VoiceOver activates Edit and offers View History and Delete Account as
   actions. No carry-forward control (Flutter has none;
   `carryNetWorthMonthForward` stays Core-only).
@@ -496,13 +497,16 @@ the editor's prefill).
   close), then balance first so it stays in view above the number pad:
   the "Balance" `.amount` `BudgieField` (VoiceOver "Asset balance" /
   "Liability balance"; `NetWorthAmountInput` sanitize and prefill), the
-  `.inline` "Account name" field, and one row with the Asset / Liability
-  arrow toggle and the "Balance month" button opening an inline month grid
-  (1970 to this month); Cancel and Add / Save. Save: "Name is required",
-  "Enter a valid balance", then `addNetWorthEntry` / `updateNetWorthEntry`
-  with the balance month, awaited before closing; scrim and buttons
-  disabled while saving.
-- Accessibility identifiers: `worth.add` (FAB), `worth.empty.add`,
+  `.inline` "Account name" field and a labelled Asset / Liability selector.
+  The full-width Balance month button scrolls an inline month grid into
+  view (1970 to this month). The grid uses four, three or two columns
+  depending on text size. On short screens and at XX Large or above,
+  the banner and actions scroll with the fields. Validation returns
+  focus to the first invalid field with “Name is required” or “Enter
+  a valid balance”. While saving, the scrim and buttons are disabled.
+  The editor waits for `addNetWorthEntry` or `updateNetWorthEntry` with
+  the selected month before closing.
+- Accessibility identifiers: `worth.add` (empty and populated), `worth.history.open.<name>`,
   `worth.hero`, `worth.delta`, `worth.growth`, `worth.growth.range`,
   `worth.growth.chart`, `worth.split`, `worth.toggle.assets`,
   `worth.toggle.liabilities`, `worth.accounts.empty`,
@@ -519,44 +523,43 @@ the editor's prefill).
 change, so it is live; every value is all-time, independent of the
 selected month.
 
-- Navigation bar: the account name (cardTitle, centred), a `pencil` edit
-  button opening the Worth editor (`AccountEditorDialog`) for the account
-  at `model.selectedNetWorthMonth`, and a danger trash button: "Delete
-  account?" / `NetWorthText.deleteAccountMessage` / Cancel, Delete (plain
-  role). The delete is awaited; a failed write shows `.saveFailed`; the
-  page pops whenever the account is gone afterwards.
+- The navigation bar has a short History title. The `pencil` edit
+  button opens the Worth editor (`AccountEditorDialog`) at
+  `model.selectedNetWorthMonth`. The trash button confirms "Delete account?"
+  with `NetWorthText.deleteAccountMessage`, Cancel and a destructive Delete.
+  The app awaits the write, shows `.saveFailed` if it fails and pops the
+  page when the account is gone.
 - Scroll content padding (20, 8, 20, 32) inside the safe area (clears the
   tab bar). Blocks: hero, 16, stat cards, 16, trend card, 24, timeline
   header, 12, timeline.
-- Hero: GlowCard padding 24, gradient account colour 16% / 6% / card (stops
-  0, .4, 1), border 18%, glow halo (24, .16). 48pt tile (`arrow.up.right`
-  asset, `arrow.down.left` liability), 'Balance history' +
-  `NetWorthText.lastUpdate`, 'Asset' / 'Liability' chip; 'CURRENT BALANCE';
-  `formatSigned(latest)` in heroSmall shrunk to one line; chips
-  (`snapshotCount`, "{+compact} vs prior" by sign, "{+compact} overall" by
-  `totalChangeIsPositive`) wrapped with 8pt gaps.
+- The hero shows the full account name, the last update, the account type
+  and the latest balance in a GlowCard. The account name can wrap and the
+  icon yields space at larger sizes. Chips for snapshot count, change
+  versus prior and overall change wrap with 8pt gaps.
 - Stat cards: CURRENT / PEAK (account colour), LOW (text colour),
-  `formatCompact`, '—' when there is no history; radius 22, padding 16.
+  `formatCompact`, '—' when there is no history. They stack at XL and above.
 - Trend card: empty 'No chart data yet for {name}.' (200pt). Otherwise
-  'Trend' + `NetWorthText.trendRange` + latest compact chip, then the
+  'Trend' with the dates including years and the latest compact chip, then the
   chart: 176pt plot + 24pt titles, `NetWorthChartScale.account` with index
   x (`points`; one snapshot drawn at 0 and 1), grid at `gridLines`, glow
   line 9pt 35%, area 35% to 0 from the highest spot, main line 3pt, round
-  caps, fl_chart cubic (`CashFlowMath.trendControlPoints`,
+  caps, bounded fl_chart cubic (`CashFlowMath.trendControlPoints`,
   `curveSmoothness` 0.28) only when more than two snapshots, last dot
   #F2F2FA with a 3pt 50% ring. Titles: `accountAxisLabelIndices`, `trendAxisLabel`,
-  monoAxis tertiary, centred on the spot 8pt below the plot. Touch: while a
+  monoAxis secondary, kept within the plot width with crowded middle
+  labels omitted. Accessibility sizes show the range above the plot and
+  rely on the dated timeline below it for individual points. Touch: while a
   finger is down, the `nearestSpot` (x only, 48pt) gets fl_chart's default
   indicators and one tooltip (yMMMd over `formatSigned`, chip surface,
   radius 4, 16pt above the spot, clamped inside the plot); lifting clears it.
 - Timeline: 'Timeline' + `NetWorthText.entryCount`; empty 'Add updates to
   this account to build a balance timeline.'; else one list card, newest
-  first: glowing 12pt dot, yMMMd over jm, `formatSigned` over the compact
+  first with a calendar tile where it fits, yMMMd over jm, `formatSigned` over the compact
   delta from the next older update (green when good for the type), and a
   48pt trash button, disabled (tertiary) when only one update is left.
   Trash (or the row's VoiceOver Delete action) confirms "Delete balance
-  update?" / `NetWorthText.deleteSnapshotMessage` / Cancel, Delete (plain
-  role), then awaits `deleteNetWorthSnapshot`; a failed write shows
+  update?" / `NetWorthText.deleteSnapshotMessage` / Cancel, destructive
+  Delete. The app awaits `deleteNetWorthSnapshot`. A failed write shows
   `.saveFailed`. No haptics (as Flutter).
 - Account gone while open: 'Account deleted' empty state, no edit or delete
   button.
@@ -578,39 +581,38 @@ money through `model.moneyFormatter` (Hide balances masks amounts, the pace
 line and the $25 / $100 chips, never percentages, statuses, dates or the
 form's prefilled amounts).
 
-- Header `BudgieHeader("Goals")`; the add button (`GlowFab`, "Add savings
-  goal") floats bottom-trailing and opens the add form.
-- Empty state: GlowCard (padding 28) with a 56pt accent `banknote` tile,
-  "No savings goals yet", the body copy and a filled "Add goal" pill.
+- Goals offers one Add goal action in its empty state. Once populated,
+  the reserved action opens the add form.
 - Summary card: 72/8 accent `ProgressRing` with the overall percent, "SAVED
   SO FAR", the saved total (0 decimals) and "of {target} · {n} of {count}
   complete".
-- Goal card: 84/9 ring in the status colour (accent On track, warning
-  Behind, income Complete; percent, or a check when complete), name and
-  status `PillChip`, "{saved} of {target}" or "{saved} saved", the pace line
-  or "Fully funded on {MMMd} — nice work" in green, then a filled "Add money"
-  pill and the 44pt ellipsis ("More goal actions"); a completed card has
-  only the ellipsis, a green gradient and border, and long-presses (medium
-  haptic) to its actions. Cards are keyed by goal id.
+- A goal card shows its status, exact amount and progress bar. The pace
+  line includes the full target date. Record savings previews the current
+  and resulting amounts against the target. Each figure carries its own
+  label. The figures stack if they cannot fit on one line. VoiceOver names
+  each value. This updates only the goal, including overfunding. There is no account transfer or ledger entry.
+  The forecast uses the updated suggested contribution. Completed goals
+  retain their actions menu and completion date when available.
 - Actions sheet (ellipsis): floating card with the name, "Edit goal" and
   "Delete goal"; the chosen dialog opens after the sheet closes.
 - Dialogs (`budgieDialog`): the add / edit form (Goal name, Target amount,
   Saved so far when editing, Target date tile opening `DayPickerSheet` over
   Jan 1 of last year to Jan 1 of year + 20, stretched to the shown date;
   errors "Name is required", "Enter a target greater than 0", "Enter 0 or
-  more" on submit), Add money (autofocused amount, chips that replace the
+  more" on submit), Record savings (amount field and chips that replace the
   text: $25.00, $100.00, "Finish goal" while something remains; "Enter an
   amount greater than 0"), and "Delete savings goal?". Amounts parse with
   `AmountInput`; an edit's untouched prefill, and the untouched "Finish
-  goal" text, keep the exact stored / remaining value.
+  goal" text, keep the exact stored / remaining value. Hide balances masks
+  the preview and removes the quick amounts and Finish goal.
 - Every mutation is awaited with its dialog open (scrim and buttons inert),
   then the dialog closes and toasts "Savings goal added / updated /
-  deleted" or "Allocation added", or the save-failed toast when the write
-  failed. An Add money that completes the goal (`willComplete` on the goal
+  deleted" or "Savings recorded", or the save-failed toast when the write
+  failed. A contribution that completes the goal (`willComplete` on the goal
   as shown) then plays the medium haptic, queues a "Goal complete, {name}"
   announcement and, unless Reduce Motion is on, the 1600 ms celebration
   (scrim, 18 dots, scaling card; no touches).
-- UI-test identifiers: `goals.fab`, `goals.empty`, `goals.empty.add`,
+- UI-test identifiers: `goals.fab`, `goals.empty`, `goals.allocate.preview`,
   `goals.summary`, `goals.card` (one per goal; label "{name}, {status}"),
   `goals.card.addMoney`, `goals.card.more`, `goals.actions.edit`,
   `goals.actions.delete`, `goals.form.date`, `goals.form.cancel`,
@@ -618,7 +620,7 @@ form's prefilled amounts).
   `goals.allocate.chip.finish`, `goals.allocate.cancel`,
   `goals.allocate.submit`, `goals.delete.cancel`, `goals.delete.confirm`,
   `goals.celebration`. Fields by label: "Goal name", "Target amount",
-  "Saved so far", "Allocation amount".
+  "Saved so far", "Savings amount".
 
 ## Categories (spec archive/full-app/06 section 1.5; Flutter `category_settings_page.dart`)
 
@@ -704,12 +706,11 @@ bounds and "Any type". No priority or reorder.
   its write is in flight), then the trash button; 72 tall. A disabled
   rule's tile and text are at `Metrics.opacityMuted` (the switch and
   trash are not dimmed). Subtitle (`TagsRulesView.ruleSubtitle`):
-  Flutter's exact `"{matchType raw} · {category}"` plus `" · {n} tags"`
-  when it has tags ("contains · Groceries · 1 tags"), then, each after
+  The match type and category, plus the singular or plural tag count
+  when it has tags ("contains · Groceries · 1 tag"), then, each after
   " · ", "any type" (no type), the bounds via `model.moneyFormatter`
   ("at least $5.00", "up to $20.00", "$5.00 to $20.00", "exactly
-  $5.00") and "off" when disabled. A rule Flutter's dialog could make
-  shows exactly Flutter's string.
+  $5.00") and "off" when disabled.
 - Enable switch: memory first (switch and dimming follow at once), one
   awaited write; `.failed` shows `Toast.saveFailed`.
 - Delete rule: instant (Flutter); memory changes first, so the row goes
@@ -743,17 +744,18 @@ bounds and "Any type". No priority or reorder.
   a caption (caption, secondary): "Only expenses have {name}, so income
   won't be categorized by this rule." (or "Only income has {name}, so
   expenses won't ..."). Then, when tags exist, a "Tags" caption over the
-  form's tag pills (FlowLayout 8, one line, truncated at the card's
-  width), selected in tap order. Then "Minimum amount" and "Maximum
+  form's tag pills, wrapping long names at the card's width and selected
+  in tap order. Then "Minimum amount" and "Maximum
   amount" (`BudgieField`, prompt "Optional", the currency's SF symbol,
   decimal pad; empty is no bound; an edit prefills
   `formatNumber(bound, 2)` and a field left as prefilled keeps the stored
-  value). The fields are a `DialogScroll`: its indicator flashes when the
-  keyboard has shown, and its bottom 48pt fades while more is below (iOS
-  18+). Add / Save is disabled (38%) while the trimmed text is empty.
+  value). The fields scroll. In landscape and with large text the title
+  and actions scroll with them. The indicator flashes when the keyboard
+  opens unless Reduce Motion is on. Add / Save is disabled (38%) while
+  the trimmed text is empty.
   On submit the bounds are checked first, inline under the field ("Enter
   an amount of 0 or more"; "Minimum can't be more than maximum" under
-  Maximum), announced. The edit mode (tap on a rule row) is titled "Edit
+  Maximum), announced and focused. The edit mode (tap on a rule row) is titled "Edit
   merchant rule", is prefilled, does not autofocus, and saves with
   `updateRule`; priority and enabled state are kept as stored. A refusal
   shows in danger caption above the buttons.
@@ -793,11 +795,34 @@ toast keeps inside the insets the screen on show reports
 window's own safe area (the keyboard included), whichever is larger, so its
 position is the same with or without a sheet over the tabs.
 
+A verified in-month add shows a neutral five-second receipt with separate
+View and Dismiss confirmation buttons. It omits the description when
+balances are hidden. At accessibility sizes a receipt reads "Added" and
+a failed save reads "Not saved" alongside Retry. VoiceOver retains the
+full message, announces the action and extends the display time. View
+looks up the saved row by id and opens its editor. Opening a new form or ledger, or changing
+tabs, clears a receipt while retaining errors and Retry.
+
+## Voice entry
+
+The Home mic, widget, URL and quick action all use `AddRoute.voice`.
+System material blurs the underlying screen while the voice sheet or
+its draft is open. The first sheet explains what goes to OpenAI and
+asks the user to start.
+Stop and send is separate from Discard. Interruption, background or the
+30-second limit leave a stopped recording on the device pending Send
+recording or Discard. Retry copy names whether another recording, audio
+upload or transcript retry is needed. With Hide balances on, a failed
+parse offers Show transcript. Revealing it lasts only until retry, leaving
+the app or hiding it again. A successful draft has its own amount reveal
+and still requires a final Add.
+See FULL_APP_PLAN §6 for the disclosure and temporary file lifecycle.
+
 ## Recurring
 
 `Views/Recurring/` (`recurring_transactions_page.dart`,
 `recurring_transaction_form.dart`, on the redesign tokens: D1, D15).
-Pushed from Settings > DATA "Recurring transactions". System bar with the
+Pushed from Settings > Personalization or the estimate breakdown. System bar with the
 principal title "Recurring Transactions" (`cardTitle`) and a trailing
 group: refresh (`arrow.clockwise`, "Generate Due Transactions",
 `recurring.generate`) and "+" ("Add recurring transaction",
@@ -843,37 +868,24 @@ group: refresh (`arrow.clockwise`, "Generate Due Transactions",
   haptic); the awaited `deleteTemplate` shows "Recurring transaction
   deleted" or the save-failed toast.
 
-Form (`RecurringFormView`, a sheet with `budgieSheetChrome`, large detent;
-also swapped in place into the transaction form by "Make this recurring"):
-title "Add|Edit Recurring Expense|Income" (`headingMedium`); the
-Expense/Income pills when adding only; Amount (`BudgieField`, currency
-symbol, "0.00", decimal pad, focused on open; prefill
-`toStringAsFixed(2)`); Description ("What is this for?", `doc.text`);
-"Category" wheel (`CategoryWheelRow`: the tile in the fixed `expenseFixed` /
-`incomeFixed` red or green, the same in dark mode),
-"Recurrence Pattern" wheel (Weekly, Bi-weekly, Monthly; default Monthly) and,
-for monthly, "Day of Month" wheel 1-31 (90pt boxes, chip surface, radius 12,
-1.5pt border, selection haptic), each captioned in `captionStrong` (as are
-the `BudgieField` labels); "Start Date" `DateTile` (`MMM dd, yyyy`;
-danger border, label and icon with the error below it) opening
-`DayPickerSheet` over `RecurringForm.startDateRange` (which also offers an
-edit's stored start day, so an older template's picker opens on it and OK
-keeps it); the "Next 3
-Occurrences" card (`eye`, `EEEE, MMM dd, yyyy` lines, `bodySmall`); footer
-Cancel (outlined) and Save / Update (expense or income gradient, spinner
-while saving, interactive dismiss disabled). The start is
-`RecurringForm.resolvedStart` (the form-open moment with its time, a picked
-day at midnight, an edit's stored value). Day of Month starts at
-`RecurringForm.initialDayOfMonth` (today's day when adding, else the stored
-day) and follows the resulting start day until the wheel is moved (an
-edit whose stored day differs from its start day counts as moved). Save runs `RecurringForm.validate`
-(all three errors at once, the first announced to VoiceOver; typing clears
-the amount / description error, a pick re-checks the date), then
-`addTemplate` / `updateTemplate` with `RecurringForm.edit`, and dismisses
-after the awaited Bool (save-failed toast on false). The preview is
-`previewOccurrences(pattern:start:...)` when adding and
-`previewOccurrences(editing:...)` from the cursor the edit will leave when
-editing (`lastGeneratedDate` is read once when the form opens).
+`RecurringFormView` can also open in place from a manual transaction
+or an existing record. Type, amount text, description, available category
+and date seed an in-memory draft. Tags remain on the original draft and
+the sheet explains why. Back restores it. Existing records propose the
+next repeat using the original day and selected pattern. Picking a start
+on or before the recorded day warns about a possible duplicate.
+
+The recurring editor keeps its category menu, pattern and monthly day
+wheels, start-date picker, and three-date preview. On add, the impact
+line uses the generator’s due dates and inclusive 90-day lookback for the
+count and total due immediately. A future start identifies the first date.
+Other schedules show their own entry count and separate income and
+expense totals when balances are visible. Catch-up entries, multiple
+postings and potential duplicates require confirmation. At
+accessibility sizes the confirmation repeats the impact before saving.
+Editing a template still previews from its resulting cursor and leaves
+already posted entries alone. Invalid input focuses the first issue.
+Save and Update wait for the write result before dismissal.
 
 Recurrence glyph: every transaction row shows a 16pt `RecurrenceGlyph`
 after the description when `isRecurring` (Home Recent activity, Home SEE
@@ -882,7 +894,18 @@ ALL, Flow preview, Flow SEE ALL, Spend category drill-in), and adds
 
 ## Settings
 
-- Appearance: System / Light / Dark (`setThemeMode`).
+- Personalization groups Categories, Tags & rules, Recurring transactions,
+  Currency and Number format. Both format pickers preview the effective
+  format. Changing currency only relabels amounts. Match device explains
+  the inherited English (United States) fallback.
+- Hide balances masks money in summaries, lists, previews, announcements
+  and widgets. Percentages, dates and chart shapes remain. Editors with
+  existing monetary fields require Show amounts first. Backgrounding
+  resets that choice. App lock remains independent. Exports always include
+  the numeric data.
+- Appearance offers Light / Dark / Auto (`setThemeMode`). The selector
+  moves below its title when space is tight. At accessibility sizes,
+  segments stack and each Settings row gives its text the full card width.
 - Currency: the 11 codes the Flutter app offers
   (USD CAD EUR GBP AUD JPY CNY INR KRW MXN BRL) (`setBaseCurrency`).
 - Face ID lock toggle (`setAppLockEnabled`), shown with the device's
@@ -894,16 +917,23 @@ ALL, Flow preview, Flow SEE ALL, Spend category drill-in), and adds
 
 ### Settings > DATA (spec archive/full-app/06 sections 1.7-1.8; Flutter `settings_page.dart`)
 
-- Rows: Recurring transactions, Export as CSV ("All N transactions"),
-  Import from CSV, Export backup, Import backup (identifiers
-  `settings.exportCSV`, `settings.importCSV`, `settings.exportBackup`,
-  `settings.importBackup`). While one of the four data rows runs (from the
-  tap until its message, through the share sheet, the document picker and
-  the confirmation) all four are disabled and the running one shows the
-  20pt accent spinner; VoiceOver reads "Exporting", "Importing" or
-  "Restoring" for it.
-  Recurring is never disabled. Row subtitles take two lines at
-  accessibility text sizes (one otherwise).
+- Data contains Export as CSV, CSV format and sample, Import from CSV,
+  Save backup file and Restore backup. An import-only page linked from
+  empty Home shares the same pickers and review. CSV adds transactions
+  and a Budgie JSON restore replaces current data. A backup is a file
+  without ongoing sync. Both exports explain that hidden amounts remain.
+- The sample has a selectable header `date,type,category,description,amount`
+  and two fictional rows. On narrow screens scroll horizontally to keep
+  each record on one line. VoiceOver describes the two example records
+  and offers a Copy sample CSV action. ShareLink offers the same file.
+  In landscape with large text the review actions scroll with the warning.
+  When invalid rows exist, preview up to three record numbers and reasons
+  without quoting file contents. If no valid new transactions remain, the
+  error summary has only a Done action.
+- A single operation disables the other data rows. The running row
+  identifies the operation to VoiceOver. File actions retain identifiers
+  `settings.exportCSV`, `settings.importCSV`, `settings.exportBackup` and
+  `settings.importBackup`.
 - Share sheet (`SharePresenter`: a `UIActivityViewController` with a
   `UIActivityItemSource`, presented from the topmost presented controller,
   so it is the system's compact sheet, as share_plus): the subject
@@ -943,12 +973,9 @@ ALL, Flow preview, Flow SEE ALL, Spend category drill-in), and adds
     save-failed toast.
 - A file the decoder refuses toasts "Could not import backup: <Flutter
   message>" (danger), e.g. "This is not a valid Budgie backup file".
-- CSV: parsed off the main thread (`model.previewCSVImport`); nothing to
-  import shows `emptyResultMessage` in its tone (neutral for "All
-  transactions in this file already exist" and "No transactions found in
-  this file", danger when rows could not be read) and no dialog; a
-  refused file shows "Could not import: Not a valid transactions CSV
-  export" (danger).
+- CSV parsing remains off the main thread. All-duplicate and empty
+  results show the existing neutral toast. A missing or invalid header
+  produces the existing error.
 
 ## Onboarding (spec archive/full-app/07 section B; Flutter `onboarding_tutorial.dart`)
 
@@ -963,41 +990,24 @@ tour at once (Home) and a queued quick action, widget tap or link opens
 then. Launch hook (DEBUG): `BUDGIE_SKIP_ONBOARDING=1` starts past the tour,
 `=0` removes the flag.
 
-- Background `background`; padding 24 / 8 top / 24 bottom inside the safe
-  area. "Skip" top right: accent, Gabarito Medium 14 (+0.1), 64x48 minimum.
-- Pager: a paged `TabView`, swipeable. Each page, centred (scrolls at large
-  text sizes), padding 8: a 116pt circle (accent 14%) with a `GlowHalo`
-  (blur 32, alpha 0.25; the light-mode ambient version in light) holding a
-  40pt accent symbol (`wallet.bifold.fill` or `creditcard.fill`,
-  `chart.bar.xaxis.ascending`, `chart.xyaxis.line`); 48pt; eyebrow
-  (`.eyebrow`, accent); 16pt; title (`.displayMedium`, primary, header);
-  16pt; body (Gabarito 17, -0.4, line height 1.45, secondary, max width
-  390).
-- Copy: WELCOME TO BUDGIE / "Your money, made clearer." / "Budgie keeps
-  your budget simple and private. Financial data and insights stay on this
-  device unless you choose to export or share a backup. Voice entries are the
-  one exception: your recording is sent to OpenAI to be turned into an
-  expense."; START HERE /
-  "Track what comes and goes." / "On Home, use the add button for income or
-  expenses. Your balance and recent activity update as you go."; EXPLORE
-  WHEN READY / "Plan ahead, then look back." / "Worth tracks accounts, Goals
-  keeps savings in view, and Spend, Flow, and Settings (behind the gear on
-  Home) help you understand and manage your budget."
-- Dots: active 22x8 accent capsule, others 8x8 `border`, 4pt margins,
-  resized over 150ms linear. VoiceOver: one adjustable element "Tutorial
-  page", value "n of 3".
+- The tour uses the page background and a minimum 44pt target for Skip.
+- The two swipeable pages introduce local storage and optional OpenAI
+  voice entry, then direct the user to expense, income and import actions.
+  Artwork contracts on short screens and at large text sizes. The pages
+  scroll as needed. The adjustable indicator reads “n of 2”, with
+  reduced motion when requested.
 - The whole page is a column capped at 600pt (`Metrics.maxContentWidth`) and centred where the window is wider.
-- 24pt, then a full-width button (min 56pt, radius 16, accent fill,
-  `onAccent` Gabarito Medium 14): "Continue" moves to the next page (300ms
-  easeInOut; a jump under Reduce Motion) and announces it to VoiceOver;
-  "Start budgeting" on page 3.
+- The full-width accent button uses Gabarito Bold 17 with a 56pt
+  minimum height. Continue moves to the next page and announces it.
+  The second page ends with Start budgeting.
 - Identifiers: `onboarding.skip`, `onboarding.next`, `onboarding.dots`,
   `onboarding.page.<n>`.
 
 ## App lock
 
-When `appSettings.appLockEnabled`: an opaque privacy cover whenever the
-scene is inactive/background; on returning after
+Either Hide balances or App lock covers an inactive or backgrounded
+scene. A previously revealed editor needs a fresh reveal after backgrounding.
+Only App lock requires authentication. On returning after
 `autoLockTimeoutSeconds` (0 = immediately), or at launch, require
 `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` before showing data.
 The lock never blocks the bootstrap or saves. Only an authentication
@@ -1069,10 +1079,11 @@ accepted or not, to a file).
   (every type but `.textClipped`, same screens) are opt-in for a manual
   sweep after a design-system change:
   `TEST_RUNNER_BUDGIE_AUDIT_PASSES=light,xxxl,dark`. The theme is chosen
-  through Settings and put back. Separate methods, light only: the three
-  onboarding pages, the lock screen (DEBUG hook `BUDGIE_UITEST_APP_LOCK`,
-  authentication refused) and the voice sheet with the microphone denied
-  (`BUDGIE_VOICE_MIC_DENIED`; nothing reaches OpenAI).
+  through Settings and put back. Navigation failures fail the audit at
+  every requested size. Separate light passes cover both
+  onboarding pages, the lock screen (debug hook `BUDGIE_UITEST_APP_LOCK`,
+  authentication refused), the voice disclosure and the permission error
+  (`BUDGIE_VOICE_MIC_DENIED`). No recording reaches OpenAI.
 - Each screen is audited one type at a time: a single call with every
   type timed out ("Audit failed to complete in time") on Categories and
   Home scrolled to their bottom, where each type alone takes under 5s.
@@ -1093,6 +1104,9 @@ accepted or not, to a file).
   dialog, the currency and number format sheets, the category editor, tag
   dialog and rule editor, the onboarding pages, the lock screen and the
   voice sheet.
+- Separate assertions check the filter heading, choices, tag selection,
+  dates, currency, amount prompts and button labels. The voice test reads
+  the disclosure and verifies its named data, destination and controls.
 
 ### Issues found at BASE (light, default size, before any fix)
 
@@ -1139,7 +1153,7 @@ elementDetection 39 (no element named), hitRegion 12 (the "Edit" and "SEE ALL"
 links, the safe-to-spend rows, the add budget link), sufficientElementDescription 2
 (the allocation chips labelled only "$25.00").
 
-### Fixes (look unchanged at the default text size)
+### Accessibility fixes
 
 - Tap areas of at least 44 x 44pt, drawn size and layout unchanged
   (`View.tapArea(horizontal:vertical:)`, Pills.swift: transparent padding
@@ -1157,18 +1171,22 @@ links, the safe-to-spend rows, the add budget link), sufficientElementDescriptio
   detail's tiles are their own elements); the toast with Retry keeps its
   button as an element (it was combined into the text); the safe-to-spend
   rows are static text; the allocation chips say "Fill amount $25.00".
-  `goals.delete.confirm` measured 150 x 44 (its own button) in this audit.
+  Dialog actions have their own accessibility group. The goal test
+  rejects overlapping Cancel and Delete frames. On the 402pt phone,
+  each measured 150 × 44pt.
 - Dynamic Type: `TextSpec` scales `.caption2` text from `.caption`
   (`TextSpec.scalingStyle`: the same size at Large, so every line box is as
   before and `TextLineHeightTests` pass; `.caption2` is the one style that
   stays 11pt up to Large, which the audit reads as "partially unsupported");
   `View.singleLine()` (one line as designed, up to three lines scaled to
   60% at accessibility sizes instead of an ellipsis) replaces `lineLimit(1)` on
-  31 text sites; `View.wrapsWords()` (up to two lines, scaled to 50%) on
+  text labels. `View.wrapsWords()` (up to two lines, scaled to 50%) on
   eyebrows and page titles so no word breaks letter by letter ("Catego /
   ries", "6 month / s" at XXXL); the month pill and segmented pills stay on
   one line; the Worth growth header stacks its pills under the title when
-  they do not fit; the Spend donut's delta chip may wrap.
+  they do not fit. The Spend donut's delta chip may wrap. At large sizes
+  the period and comparison move outside the plot. Short cards keep rows
+  mounted while resizing. Longer unbounded lists load offscreen rows lazily.
 - Colour tokens: see the next section.
 
 ### Colour tokens (owner-approved 2026-09-30)
@@ -1201,26 +1219,19 @@ findings that are not fixed, only accepted for now.
 | 2 | contrast, dynamicType, textClipped | `nearTabBar` | - | Content scrolled under the floating tab bar: the audit reads it through the bar's scroll-edge blur. |
 | 3 | contrast, dynamicType, textClipped | `scrollEdge` | - | A page scrolled to its bottom: the rows at its top edge fade out under the status bar and the navigation bar (some are partly off screen, y < 0), and those at the bottom sit under the tab bar's blur. The same elements are audited, at rest, in the page's top audit. |
 | 4 | contrast | `labelPattern(".*")` | pages scrolled to the bottom | FOLLOW-UP: on a page scrolled to its bottom the screenshot that measures contrast is taken while the page may still be settling, so the pixel check cannot clear these (the page's top audit is checked at rest). |
-| 5 | contrast | `disabled` | - | A disabled control (opacity 0.38): WCAG 1.4.3 exempts inactive components. |
-| 6 | contrast | `pixelsAtLeast(4.5)` | - | The audit reports a failure, but the rendered pixels of the element measure at least 4.5:1 at rest (it sampled a glow, a border, a tinted tile or the anti-aliased edge of a thin 10-12pt glyph). |
-| 7 | contrast | `labelPattern("^[0-9$.,€—-]$")` | ["Home", "Worth"] | Hero amount glyphs (RollingAmount): one node per rolling digit, drawn over a text glow (UI_SPEC Home hero). |
-| 8 | elementDetection | `noElement` | sheets and dialogs, pages scrolled to the bottom pages, ["Flow", "Categories", "Worth"] | FOLLOW-UP (name the regions): no element: the page behind a sheet or dialog is dimmed and hidden from accessibility while its text stays visible; on scrolled pages, and on Worth's first account row on a 912pt phone, the text under the tab bar's blur. |
-| 9 | textClipped | `labelPattern(".*")` | every sheet and dialog | FOLLOW-UP (give the sheets a scrollable large detent and re-audit): text in a bottom sheet or dialog: the audit scales text without growing the presentation, which is sized from its measured content (and scrolls); even a plain SwiftUI .sheet with a .medium detent is reported. Checked at accessibility-XXXL in the screenshots. |
-| 10 | dynamicType | `labelPattern("^(1 transaction\|[0-9]+ transactions\|[A-Z][a-z]+ [0-9]{4})$")` | ["Spend drill-in"] | Chips inside a ViewThatFits: the same PillChip outside one passes (lab: two identical chips, one in a ViewThatFits flagged, one beside it not). |
-| 11 | dynamicType | `labelPattern("^(Growth\|6M\|1Y\|ALL\|1M\|3M)$")` | ["Worth"] | The growth title and range pills sit in a ViewThatFits (beside each other, or stacked); see the chip row above. |
-| 12 | hitRegion | `identifier("onboarding.dots")` | - | The tour's page indicator (8pt dots): one adjustable element (swipe up or down), not a tap target; the pages change by swiping and by Continue (48pt). |
-| 13 | hitRegion, textClipped | `identifier("flow.all.search")` | - | The text field's own element is 19pt tall, inside a 56pt field whose whole area focuses it. |
-| 14 | contrast, dynamicType | `labelPattern(".*")` | ["Data diagnostics", "Licences"] | FOLLOW-UP (restyle with design-system colours): system List pages (Section headers and rows in the system's own colours and fonts); not part of the design system. |
-| 15 | textClipped | `labelPrefix("A11y Trip ")` | ["Goals"] | FOLLOW-UP (cap the name at two lines, ring above): a goal name wrapped over three lines beside the progress ring at XXXL (frame 83x145); complete in the XXXL screenshot. |
-| 16 | textClipped | `noElement` | ["Worth", "Settings"] | FOLLOW-UP (find the element): the audit names no element; the XXXL screenshots of Worth and Settings show every label complete. |
-| 17 | dynamicType | `labelPattern("^[0-9]{1,2}$")` | ["Date picker"] | Day numbers of the system UIDatePicker. |
-| 18 | dynamicType | `labelPattern("^(Theme\|Light, dark, or match device\|Light\|Dark\|Auto)$")` | ["Settings"] | The theme row is capped at accessibility2 on purpose (dynamicTypeSize(...accessibility2)) so its pills stay on one line. |
-| 19 | all | `inKeyboard` | - | The system software keyboard. |
-| 20 | dynamicType | `inNavigationBar` | - | Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap. |
-| 21 | contrast | `label("Delete Transaction")` | ["Edit Transaction form"] | With the keypad up the edit form scrolls, and its last row sits under the scroll area's 44pt bottom fade that cues more below (FormScrollArea). It is audited at rest in "Edit form scrolled to its end". |
+| 5 | contrast | `noElement` | - | FOLLOW-UP. Identify the affected elements in reports without a label or frame. |
+| 6 | contrast | `disabled` | - | A disabled control (opacity 0.38): WCAG 1.4.3 exempts inactive components. |
+| 7 | contrast | `pixelsAtLeast(4.5)` | - | The audit reports a failure, but the rendered pixels of the element measure at least 4.5:1 at rest (it sampled a glow, a border, a tinted tile or the anti-aliased edge of a thin 10-12pt glyph). |
+| 8 | contrast | `labelPattern("^[0-9$.,€—-]$")` | ["Home", "Worth"] | Hero amount glyphs (RollingAmount): one node per rolling digit, drawn over a text glow (UI_SPEC Home hero). |
+| 9 | elementDetection | `noElement` | sheets and dialogs, pages scrolled to the bottom pages, ["Flow", "Categories", "Worth"] | FOLLOW-UP (name the regions): no element: the page behind a sheet or dialog is dimmed and hidden from accessibility while its text stays visible; on scrolled pages, and on Worth's first account row on a 912pt phone, the text under the tab bar's blur. |
+| 10 | textClipped | `labelPattern(".*")` | every sheet and dialog | FOLLOW-UP (give the sheets a scrollable large detent and re-audit): text in a bottom sheet or dialog: the audit scales text without growing the presentation, which is sized from its measured content (and scrolls); even a plain SwiftUI .sheet with a .medium detent is reported. Checked at accessibility-XXXL in the screenshots. |
+| 11 | hitRegion | `identifier("onboarding.dots")` | - | The tour's page indicator (8pt dots): one adjustable element (swipe up or down), not a tap target; the pages change by swiping and by Continue (48pt). |
+| 12 | textClipped | `noElement` | ["Worth", "Settings"] | FOLLOW-UP (find the element): the audit names no element; the XXXL screenshots of Worth and Settings show every label complete. |
+| 13 | dynamicType | `labelPattern("^[0-9]{1,2}$")` | ["Date picker"] | Day numbers of the system UIDatePicker. |
+| 14 | all | `inKeyboard` | - | The system software keyboard. |
+| 15 | dynamicType | `inNavigationBar` | - | Titles and bar buttons in the system navigation bar: UIKit bar items, which scale to the bar's own cap. |
 
-`pixelsAtLeast(4.5)` (row 6) is a rule, not a list: a contrast report is
-accepted when the screenshot, taken after the screen has come to rest, shows
+A contrast report meets `pixelsAtLeast(4.5)` (row 7) when the screenshot, taken after the screen has come to rest, shows
 the element at 4.5:1 or better (the commonest colour in its frame against the
 colour furthest from it; anti-aliasing can only lower this). Every contrast
 issue on a static text that it does not clear is fixed or listed.

@@ -1,9 +1,10 @@
-# Real-device checklists (beads budgie-uia.8 and budgie-uia.9)
+# Real-device checklists
 
-Two pre-ship checks the simulator cannot do. Both need the owner's approval
-and a **spare** physical iPhone with synthetic data only. Never run them on
-the phone that holds real data; if a phone has any real Budgie data, export
-a backup (Settings > Export backup) and keep it off the device first.
+The two pre-ship rehearsals (budgie-uia.8 and budgie-uia.9) need the
+owner's approval and a **spare** physical iPhone with synthetic data only.
+Never run them on the phone that holds real data. If a phone has any real
+Budgie data, export a backup (Settings > Save backup file in Swift) and
+keep it off the device first.
 
 Simulator counterparts: UPGRADE_VERIFICATION.md (Test plan, S1-S6) and
 `native/scripts/upgrade_rehearsal.py`. Results go in UPGRADE_VERIFICATION.md
@@ -75,7 +76,7 @@ category `launch`, level notice, so it persists), and bootstrap logs
 
 Steps:
 1. [ ] Install the Flutter TestFlight build. Complete the tour, import the
-   synthetic backup (Settings > Import backup), and use the app a few times
+   synthetic backup (Settings > Restore backup), and use the app a few times
    over a day or so, so iOS learns to prewarm Budgie.
 2. [ ] Install the Swift build over it (install command above). **Don't
    launch it.** Pull the container into `8-before/` and note the store file
@@ -129,9 +130,9 @@ Steps:
 5. [ ] Launch Swift with `BUDGIE_REHEARSAL_SUMMARY=1`. Then check:
    - [ ] no tour, theme Dark, currency GBP, and every tab shows the same
      numbers as the step 3 screenshots;
-   - [ ] the widget still sits on the home screen, shows this month's cash
-     flow, and its Income and Expense buttons open Swift's forms; the Voice
-     Add widget opens the voice sheet;
+   - [ ] both widgets show the current month's cash flow in GBP. The
+     Income and Expense buttons open their corresponding forms. Voice Add
+     shows the OpenAI disclosure before recording starts.
    - [ ] the quick actions (after this first launch) are Add Expense, Add
      Income and Add by Voice, and each opens the right screen;
    - [ ] Safari `budgetapp://add-expense` opens the expense form.
@@ -140,7 +141,7 @@ Steps:
    - [ ] its store files are byte-identical to `9-1-flutter/`'s (`cmp`).
    Then run `--compare-pulled 9-1-flutter 9-2-swift` and expect 0
    differences and no problems.
-7. [ ] Settings > Export backup in Swift. `swift-after-upgrade.json` must
+7. [ ] Settings > Save backup file in Swift. `swift-after-upgrade.json` must
    equal `flutter-before.json` except `exportedAt` (and `appVersion`):
    ```bash
    diff <(grep -v -e exportedAt -e appVersion flutter-before.json) <(grep -v -e exportedAt -e appVersion swift-after-upgrade.json)
@@ -166,3 +167,31 @@ Steps:
     taken (the store was written by Flutter since Swift's last commit).
     The data is intact.
 12. [ ] Record the results in UPGRADE_VERIFICATION.md ("Real device").
+
+## Optional usability checks on the spare phone
+
+These complement the automated checks for the [UI audit](UI_UX_AUDIT_2026-12-23.md).
+Use the native build with sample data. Note the original device settings
+and restore them afterwards.
+
+- [ ] Turn on VoiceOver and Reduce Motion. Change the Home month. Listen
+  for one final signed total, then swipe to Income and Expenses. Follow
+  the estimate to an excluded entry and back. Check that the mic and
+  Add actions remain separate while the page scrolls.
+- [ ] With Bold Text and the largest accessibility size, use a hardware
+  keyboard to add an expense, switch its type, dismiss the keyboard and
+  open the recurring draft. Check that Back preserves the original. In
+  the budget editor, submit an empty limit, correct the focused field
+  and check that Remove still asks for confirmation.
+- [ ] With Hide balances on, use VoiceOver to open a saved entry, a goal
+  and a widget. Check that no amounts are spoken. Check the app switcher after
+  revealing an editor. Return to the draft and verify it asks to reveal
+  again. Turn masking off and verify the same currency on both widgets.
+- [ ] From the Home mic and Voice Add widget, verify the explanation comes
+  before recording. With a synthetic phrase, interrupt a recording or
+  wait for the time limit. Verify the sheet stops and offers to send the
+  local recording. Choose Discard and check that no entry appears.
+- [ ] In landscape, check that the keyboard, tab bar and actions leave a
+  scrollable path to the last transaction, the account History button
+  and the savings preview. On a device with a tab rail, repeat after
+  changing between compact and regular widths.

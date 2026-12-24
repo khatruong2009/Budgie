@@ -1,6 +1,6 @@
 # Parity gaps: how the Swift app differs from the Flutter app
 
-The native app (4.0.0) implements every feature of the Flutter app (3.4.0).
+The native app (4.1.0) implements every feature of the Flutter app (3.4.0).
 This file lists every place where it behaves differently, and why:
 
 - **Flutter behaviour reproduced on purpose:** Flutter bugs the Swift app
@@ -14,6 +14,57 @@ is written back exactly as read, and the Flutter build can be reinstalled
 over the Swift app at any time (verified, see UPGRADE_VERIFICATION.md). Calculations and copy are checked against the
 real Flutter code by native/ParityHarness (README there).
 
+## Native usability changes (23 December 2026)
+
+The [19-item audit](UI_UX_AUDIT_2026-12-23.md) prompted the following
+intentional changes to native interactions. [UI_SPEC](UI_SPEC.md) describes
+the current screens and supersedes the earlier design notes below for these
+flows. Existing financial records and the calculation fixtures stay compatible.
+
+- **Estimate and reporting period (01, 09, 12).** The estimate identifies
+  the effective midnight cutoff and lists later entries separately. It
+  shows cents and the days left even for a shortfall. The arithmetic still
+  matches Flutter. Home, Spend and Flow share a reporting
+  month during the session. Worth keeps its own snapshot date. Home shows
+  the signed balance, distinguishes missing comparisons and initially shows
+  the tightest two limits. The estimate and Flow’s month detail each offer
+  an explicit Close button alongside gesture dismissal.
+- **Entry (02–04, 06, 13).** Reserved space keeps Add and Voice clear of
+  amounts. A recurring draft keeps the transaction fields and can go back.
+  The preview uses the same due dates and catch-up window as generation.
+  Manual edits take priority over suggestions, independently for category
+  and tags. Forms reflow, support keyboard dismissal and protect changed
+  drafts. The View receipt refers to a verified save only.
+- **Disclosure and formatting (05, 07–08).** Starting a recording and
+  sending it are separate decisions on all routes. Hide balances protects
+  app switcher snapshots and asks before revealing a prefilled editor.
+  Widgets preserve small shortfalls and surpluses below one unit and
+  honour the saved number format and currency via an optional companion
+  cache described in [MIGRATION_SPEC §11](MIGRATION_SPEC.md).
+- **History and first use (10–11).** Home and Flow share a searchable
+  transaction list with local filters. Home starts on the chosen month,
+  Flow on all dates. The shorter tour leads to real entry, budget and
+  import actions when the store is empty.
+- **Spending, trends and goals (14–17).** Spending bars show each
+  category's share of total expenses, with limits in a separate view.
+  Home, Flow and Transactions suppress the sign on a net that rounds
+  to zero at two decimals, including floating-point residue.
+  Flow labels active months, dates and missing months, with an expandable
+  insights list. Worth surfaces account history and the chart's month cap.
+  The editor labels both account types next to the original arrows and
+  reflows the month grid as text grows.
+  Both tabs limit the vertical controls of the rendered cubic between
+  observations. Flutter's smoothing could draw a dip between rising
+  balances. The data, scale and core control points are unchanged.
+  Recording savings previews the resulting goal total and changes only
+  that goal.
+- **File guidance and appearance (18–19).** Restore and export have explicit
+  labels. The CSV sample and limited error preview use the existing import
+  rules. Comparison bars, row typography and shorter amount transitions use
+  the same Paper and Midnight themes. The theme choices stack at large
+  accessibility sizes. The chart and summary labels keep their identity
+  as the layout switches between rows and columns.
+
 ## Features added after the MVP (data preserved)
 
 Each of these was missing from the first Swift build (the MVP) and is now
@@ -21,13 +72,13 @@ available; the status column records how it matches Flutter.
 
 | Flutter feature | Stored in | Status |
 |---|---|---|
-| Voice entry (OpenAI) | nothing persisted | Available: the mic button on Home, the "Add by Voice" quick action, `budgetapp://voice-add` / `voice_add` and the Voice Add widget open a recording sheet over whatever is showing; it records up to 30 seconds, sends the audio to OpenAI for transcription and the transcript to a chat model, and continues into the add form prefilled with what was said (nothing is stored until Add). Needs a key in `native/Config/Secrets.xcconfig`; Debug builds without one show the "not configured" message. The widget gallery text ("Speak a transaction") is true again. Differences under "Deliberate differences" below. |
-| Insights | `local_insights_*` prefs | Available: the Insights section on Flow (up to three cards, "Insight options" menu with Snooze for 30 days / Dismiss). The engine and the two preferences match Flutter (Fixtures/insights; Swift-written prefs verified in Dart), so a dismissal or snooze in either app hides the same card in the other. |
+| Voice entry (OpenAI) | nothing persisted | Available: the mic button on Home, the "Add by Voice" quick action, `budgetapp://voice-add` / `voice_add` and the Voice Add widget open a recording sheet over whatever is showing; it records up to 30 seconds after Start and, on an explicit send, passes the audio to OpenAI for transcription and the transcript to a chat model, and continues into the add form prefilled with what was said (nothing is stored until Add). Needs a key in `native/Config/Secrets.xcconfig`; Debug builds without one show the "not configured" message. The widget gallery text ("Speak a transaction") is true again. Differences under "Deliberate differences" below. |
+| Insights | `local_insights_*` prefs | Available: the Insights section on Flow (one card with up to two more on expansion, "Insight options" menu with Snooze for 30 days / Dismiss). The engine and the two preferences match Flutter (Fixtures/insights; Swift-written prefs verified in Dart), so a dismissal or snooze in either app hides the same card in the other. |
 | Categorization rules, tags | `categorizationRules`, `transactionTags`, `Transaction.tagIds` | Available: Settings > Tags & rules (add and delete tag, the tag stripped from rules; add and delete rule; Fixtures/tags). The transaction form applies rules and toggles tags. Swift also edits a rule in place, switches it on and off, and sets amount bounds and "Any type" (Swift superset, all within Flutter's schema and applied by Flutter's matcher; see "Deliberate differences"). As in Flutter there is no priority or reorder. |
 | Category management (add, rename, archive, reorder) | `categories` | Available: Settings > Categories (add, edit with the rename cascade, archive/restore, move up/down). Launch materialises legacy names (transactions, templates, budget keys) and normalises sort orders exactly like Flutter (Fixtures/categories). Differences are listed under "Deliberate differences". |
-| Onboarding tour | `flutter.onboarding_completed` | Flag shared with Flutter (`OnboardingFlag`: a CFBoolean true under the same key; missing or another type shows the tour), read at launch after protected data is available, written when the tour is completed or skipped. Available: the three-page tour shows once, in place of the tabs and inside the lock gate (differences under "Deliberate differences"). |
-| Backup export/import (JSON envelope v3) | files chosen by the user | Available: Settings > Export backup (share sheet) and Import backup (document picker, "Replace all data?", one-commit restore after a safety copy). Export, decode and restore match Flutter byte for byte (Fixtures/backup); differences under "Backup export and restore" below. |
-| CSV import | ledger | Available: Settings > Import from CSV (document picker, counts-only confirmation, one-commit import). Parser, decode, validation, dedupe, copy and the import match Flutter (Fixtures/csvimport); differences under "CSV import" below. |
+| Onboarding tour | `flutter.onboarding_completed` | Flag shared with Flutter (`OnboardingFlag`: a CFBoolean true under the same key; missing or another type shows the tour), read at launch after protected data is available, written when the tour is completed or skipped. Available: the two-page tour shows once, in place of the tabs and inside the lock gate (differences under "Deliberate differences"). |
+| Backup export/import (JSON envelope v3) | files chosen by the user | Available: Settings > Save backup file (share sheet) and Restore backup (document picker, "Replace all data?", one-commit restore after a safety copy). Export, decode and restore match Flutter byte for byte (Fixtures/backup); differences under "Backup export and restore" below. |
+| CSV import | ledger | Available: Settings > Import from CSV (document picker, counts and sample row errors, one-commit import). Parser, decode, validation, dedupe, copy and the import match Flutter (Fixtures/csvimport); differences under "CSV import" below. |
 | Month picker limited to the selected year | UI state | Fixed (D13): Home's month panel has a year stepper above the wheel, and the wheel always shows the selected month. |
 
 ## Flutter behaviour reproduced on purpose (approved Q1; fix in both apps later)
@@ -255,6 +306,11 @@ available; the status column records how it matches Flutter.
 - Recurring form: no Day of Week wheel for weekly/biweekly; `dayOfWeek`
   stores the start date's weekday (Flutter stores the wheel's value, which
   can contradict the start date). Nothing in either app reads `dayOfWeek`.
+- The generator, catch-up preview and resume leave a monthly template with
+  a missing or nonpositive day alone. Zero or a negative day could otherwise
+  repeat the same month indefinitely. The editor offers the start day for
+  these records and caps days above 31 at 31, preserving month-end behavior.
+  A correction is written only when the user saves the edit.
 - Recurring form: the Day of Month wheel follows the picked start day until
   the wheel is touched (Flutter's defaults to today's day and never
   follows); the preview uses the wheel's value, as Flutter's does.
@@ -327,27 +383,10 @@ available; the status column records how it matches Flutter.
   real bool: the key is removed before the set, which `NSUserDefaults`
   would otherwise skip as unchanged. Flutter's `setBool` leaves the number,
   so its tour shows on every launch.
-- Onboarding page 2 title wraps "Track what comes / and goes." on a phone;
-  Flutter's wraps "Track what comes and / goes.". SwiftUI's text layout
-  moves a word down so the last line is not a single word, and `Text`
-  has no option to turn that off (only a UIKit label could).
-- Onboarding page 3 copy (D2, no More tab): "...and Spend, Flow, and
-  Settings (behind the gear on Home) help you understand and manage your
-  budget." (Flutter: "Spend, Flow, and More"). Page 1 adds a sentence to
-  Flutter's privacy text (owner-approved wording): "Voice entries are the
-  one exception: your recording is sent to OpenAI to be turned into an
-  expense." The page scrolls at large Dynamic Type sizes like the others.
-- Onboarding symbols (D3): `wallet.bifold.fill` (`creditcard.fill` before
-  iOS 18), `chart.bar.xaxis.ascending` and `chart.xyaxis.line` stand in for
-  Material's `account_balance_wallet`, `add_chart` and `insights` (no plus
-  on page 2, no sparkles on page 3), drawn at 40pt so the glyphs are the
-  size of Flutter's 52pt icon boxes.
-- Onboarding accessibility and large text: the page dots are one adjustable
-  VoiceOver element ("Tutorial page, 2 of 3"; swipe up or down to change
-  page), and Continue announces the new page (Flutter only labels the dots
-  and the pages). At large Dynamic Type sizes a page scrolls (Flutter's
-  column overflows), and the Skip and Continue buttons grow with their
-  text.
+- The shortened native tour combines storage and voice privacy on page
+  one and first steps on page two. Its adjustable page indicator reads
+  “Tutorial page, 2 of 2”. Continue announces the page and large text
+  scrolls. Both Skip and Continue grow with their labels.
 - Both store files unreadable: Swift stops with "Your data couldn't be read"
   until the user chooses to start empty (Flutter silently starts empty). The
   set-aside `.corrupt-*` files are kept in both.
@@ -425,8 +464,8 @@ available; the status column records how it matches Flutter.
   (`tag` in accent, `sparkles` in info, Settings' Tags & rules tint) and
   rowTitle / rowSubtitle (Flutter: plain 24pt Material icons, M3 ListTile
   bodyLarge / bodyMedium); the delete icon is `trash` at 20 in a 48pt
-  button. The "ADD" buttons, copy, order, empty cards and the rule
-  subtitle's raw tokens ("contains · Groceries · 1 tags") are Flutter's.
+  button. The rule subtitle keeps Flutter's raw match type and uses
+  “1 tag” for a single tag.
 - Deleting a tag asks first ("Delete tag?", Cancel / Delete), because it
   also removes the tag from every merchant rule; Flutter deletes at once.
   Deleting a rule is instant (no confirmation), as in Flutter, but memory
@@ -509,9 +548,8 @@ available; the status column records how it matches Flutter.
     category suggests nothing for the other type and hides later rules
     there; the editor says so under the picker ("Only expenses have
     Groceries, so income won't be categorized by this rule.").
-  - Subtitle: it starts with Flutter's exact string, which is all of it
-    for a rule Flutter's dialog could make (one type, no bounds, enabled):
-    "contains · Groceries · 1 tags". Swift-only parts follow, each after
+  - The subtitle starts with the rule summary, for example
+    “contains · Groceries · 1 tag”. Swift-only parts follow, each after
     " · ": "any type", the bounds ("at least $5.00", "up to $20.00",
     "$5.00 to $20.00", "exactly $5.00"; the money format, so Hide balances
     masks them) and "off": "contains · Gift · any type · up to $20.00 ·
@@ -603,11 +641,11 @@ available; the status column records how it matches Flutter.
 - Transaction form: the date picker's range stretches to include a stored
   date before 2000 or in the future (Flutter's `showDatePicker` asserts).
   The picker is a graphical calendar sheet with Cancel / OK.
-- Transaction form: switching Expense/Income (D5) gives an edit its stored
-  category back on the record's own type (else a category the new type
-  lacks becomes its first), drops the tags the last rule suggestion added
-  (manual picks and the record's stored tags stay), then runs the new
-  type's rules on the current description and amount.
+- Transaction form: category corrections belong to the selected type.
+  Manual tag choices survive a type switch. The new type re-evaluates
+  the existing matcher on the description and amount. Editing preserves
+  the original category and tags until an explicit change. Apply opts
+  into the suggestion, and Undo restores the previous choices.
 - Transaction form: the amount icon is the base currency's symbol (Flutter
   always shows `$`); the wheel tiles use the danger/income tokens (Flutter
   uses fixed #EF4444/#10B981 in both themes); tags are redesign pill chips
@@ -615,9 +653,11 @@ available; the status column records how it matches Flutter.
   FilterChips.
 - Transaction form: an edit offers "Delete Transaction" with a
   confirmation (Flutter deletes only by swiping the row).
-- Transaction form: "Make this recurring" turns the same sheet into the
-  recurring form for the form's type (Flutter pops the dialog and opens a
-  new one); as in Flutter nothing is carried over and an edit is discarded.
+- Transaction form: "Make this recurring" carries over type, amount,
+  description, category and date. Back restores the original transaction
+  draft, including tags, which templates cannot store. Editing an existing
+  entry starts with the next occurrence and warns of duplicate posting.
+  Only the schedule is saved. Flutter discards the draft.
 - Budget limit sheet (D6): the field prefix is the base currency's symbol
   (Flutter hard-codes "$").
 - Budget limit sheet and Flow SEE ALL Min / Max amounts (D6): both parse
@@ -818,11 +858,11 @@ available; the status column records how it matches Flutter.
   and recurring forms'): `caption` w600 above the field. The Goals form's
   and the Settings dialogs' Flutter fields use a regular-weight Material
   floating label instead.
-- Worth: "Delete account?" (from a row or the history page) and "Delete
-  balance update?" are system alerts with Flutter's copy instead of
-  Material dialogs; Delete keeps a plain (not destructive, not red) role,
-  as Flutter's accent TextButton. A failed delete or month selection shows
-  the save-failed toast (Flutter: banner only).
+- Worth uses system alerts for "Delete account?" and "Delete balance
+  update?" with a destructive role for the final action. Flutter uses an
+  accent TextButton. The History page puts the full name in the hero and
+  year-specific dates above the chart. A failed delete or month selection
+  shows the save-failed toast (Flutter has a banner only).
 - Worth tab: the Assets / Liabilities tab, the chart range and a pushed
   history page survive switching tabs (Flutter's `PageView` resets them).
 - Worth growth chart: a range change that changes the number of points
@@ -1074,8 +1114,9 @@ what gets stored):
   midnight (the resolved time in a DST gap).
 - Category names are not matched to definitions or case-normalised
   (`groceries` is stored as written; it shares the `Groceries` definition).
-- The confirm dialog shows counts only; the `Row N: ...` messages exist
-  (`Summary.rowErrors`) but are not shown.
+- Flutter shows counts only. Swift shows up to three row numbers and
+  reasons with quoted field values removed. Files with no importable rows
+  show a read-only summary.
 - Identical rows within one file are all imported. The dedupe
   key joins its parts with an unescaped `|` (category `c|a` + description
   `b` matches `c` + `a|b`) and compares UTF-16 code units (NFC and NFD
@@ -1248,6 +1289,8 @@ what Flutter reads or shows):
   slowly under Reduce Motion; pills have a 44pt minimum height so large
   Dynamic Type can grow them. The audio session is `.record` with haptics
   allowed while recording (Flutter's plugin uses `playAndRecord`).
+- The voice route blurs the screen behind the disclosure, recording and
+  draft so a prior account balance or editor cannot compete with the prompt.
 - The recording sheet uses the system detent, as the other native sheets
   do. On iOS 26+ that floats it: inset 8pt from the sides and bottom, all
   four corners rounded, its content at 0.96 scale (mic 84.5pt not 88, Stop
@@ -1256,17 +1299,16 @@ what Flutter reads or shows):
   than Flutter's, from the shared sheet chrome. The mic-denied message
   wraps as "...Enable it in Settings / > Budgie." (Flutter breaks after
   "in"); the copy is unchanged and the wrap is accepted.
-- Going to the background while listening stops the recording and goes on
-  to transcribe it, as Flutter does; the app may be suspended before the
-  request finishes, in which case the sheet is at "Something went wrong.
-  Try again." when the user returns and Try again re-sends the kept file.
-  An audio interruption (a phone call, Siri) while listening is treated
-  the same way; Flutter has no handling for it and keeps counting over the
-  paused recorder.
-- A recorder that fails to start shows "Something went wrong. Try again."
-  and Try again records again (Flutter leaves the sheet listening with no
-  timer). Stop pressed while the recorder is still starting stops it and
-  deletes the file.
+- Swift explains what goes to OpenAI before it asks for microphone access.
+  An explicit Stop and send or Send begins transcription. Timeout, audio
+  interruptions and backgrounding stop capture locally. The person can
+  send or discard a held recording. Flutter continues into transcription
+  automatically on timeout or backgrounding.
+- Transcription retry uses the kept recording. A parse retry uses the
+  transcript. No speech or a failed start requires a new recording.
+  Dismissal cancels outstanding work and discards temporary audio.
+  When balances are hidden, Swift also conceals a failed draft's
+  transcript until Show transcript is tapped, since it can quote amounts.
 
 ### Colour tokens meet WCAG AA (owner-approved 2026-09-30)
 
@@ -1370,15 +1412,12 @@ the copy changes listed here.
   status colour and the pace line (Flutter's 84pt ring is gone).
 - **Spend.** The page title is "Spending" (Flutter: "Categories"), matching
   the tab.
-- **Add / edit transaction form.** Laid out to fit above the decimal pad
-  on an iPhone 17 Pro without scrolling: the title and the Expense / Income
-  switch share a row; the amount is a 64pt field with "Amount" inside it
-  and the figure right-aligned; then Description, then one-line rows for
-  Category, Date and Tags ("Optional"). The category wheel is replaced by a
-  Category row that opens a menu of the same categories, in the same order,
-  with a checkmark on the selection. Tag chips show selection by fill and
-  weight, without a checkmark. Shorter screens and large text scroll, with
-  a fade cueing more below. The recurring form uses the same fields (its
+- **Add / edit transaction form.** The type switch sits beside the title
+  when space permits. The amount field includes its label, the figure and
+  a keyboard dismissal action. Category opens a menu in the existing order.
+  A checkmark shows the current category. Selected tags use fill and weight.
+  The scroll indicator cues more fields without reducing text contrast.
+  Recurring uses the same fields (its
   pattern and day wheels stay); the quick expense sheet tints each tile in
   its category's colour (Flutter: red).
 - **Fields, rows and buttons.** Text fields sit on a field fill with a
@@ -1415,7 +1454,10 @@ the copy changes listed here.
   the launch and opening screens (Flutter: always dark), and the opening
   screen has no accent washes or shadow.
 - **Unsaved-changes banner.** A deeper red behind its white text in dark
-  mode (the dark palette's red fails AA under white).
+  mode (the dark palette's red fails AA under white). The warning concerns
+  local storage, so it uses a warning triangle. Retry remains a separate
+  accessible action. Large text uses shorter visible status messages
+  and retains the full announcement.
 - **Voice sheet.** The error message is a 24pt title, with full-width
   Try again and Cancel stacked.
 - **Goals and Worth dialogs.** Sheet titles and outlined Cancel buttons;
@@ -1440,9 +1482,10 @@ the copy changes listed here.
   category and month sheets keep their mono headings ("CHART RANGE",
   "SELECT CATEGORY", "SELECT MONTH") over rows in a card.
 - **Home screen widgets.** Follow light / dark mode on the card colour
-  (Flutter: a fixed dark gradient). Quick actions: the logo and the cash
-  flow over two flat Income / Expense buttons; the voice widget has no
-  cash flow. System fonts (the extension does not bundle the app's).
+  (Flutter used a fixed dark gradient). Quick actions puts the logo and
+  cash flow above Income and Expense. Voice Add pairs the microphone
+  with the same cash flow. Long figures get a full row. The extension
+  uses system fonts.
 
 ## Deliberate differences (not yet approved)
 
