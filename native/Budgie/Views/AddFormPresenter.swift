@@ -139,14 +139,21 @@ struct AddFormHostRoot: View {
     let model: AppModel
     let close: () -> Void
     @State private var shown: AddRoute?
+    /// The sheet has begun to close. `onDismiss` (and so `close`) comes only
+    /// once it is fully gone; a backdrop kept until then would show as a
+    /// blank screen between the form and the screen beneath.
+    @State private var closing = false
 
     var body: some View {
         Color.clear
             .background {
                 // Voice can open above any screen, including an editor.
                 // Keep its financial details out of the recording backdrop.
-                if route == .voice { Rectangle().fill(.regularMaterial) }
+                if route == .voice && !closing {
+                    Rectangle().fill(.regularMaterial).transition(.opacity)
+                }
             }
+            .motion(Motion.easeOut(Motion.fast), value: closing)
             .ignoresSafeArea()
             .accessibilityHidden(true)
             .sheet(item: $shown, onDismiss: close) { route in
@@ -154,6 +161,9 @@ struct AddFormHostRoot: View {
                     .font(TextSpec.bodyLarge.font())
                     .environment(model)
                     .tint(BudgieColor.accent)
+            }
+            .onChange(of: shown) { _, shown in
+                if shown == nil { closing = true }
             }
             .onAppear { shown = route }
     }
